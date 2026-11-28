@@ -1,0 +1,269 @@
+@page "/kalender"
+@inject ICalendarService _calendarService
+@inject IFamilyMemberService _familyMemberService
+@inject ISnackbar _snackbar
+
+<PageTitle>Terminkalender - FamilyPlanner</PageTitle>
+
+<div class="d-flex justify-space-between align-center mb-4 flex-wrap gap-2">
+    <div>
+        <MudText Typo="Typo.h5" Style="font-weight: 700;">Terminkalender</MudText>
+        <MudText Typo="Typo.body2" Color="Color.Secondary">
+            Gemeinsamer Familienkalender mit Zuordnung zu Mitgliedern und Google Kalender Synchronisation.
+        </MudText>
+    </div>
+    <div class="d-flex gap-2">
+        <MudButton Variant="Variant.Outlined" Color="Color.Success" StartIcon="@Icons.Material.Filled.Sync"
+                   OnClick="@SyncGoogleCalendar" Disabled="@_isSyncing">
+            @(_isSyncing ? "Synchronisiere..." : "Google Kalender Sync")
+        </MudButton>
+        <MudButton Variant="Variant.Filled" Color="Color.Success" StartIcon="@Icons.Material.Filled.Add"
+                   OnClick="@OpenAddDialog">
+            Neuer Termin
+        </MudButton>
+    </div>
+</div>
+
+<!-- Filter nach Familienmitglied -->
+<MudPaper Elevation="0" Class="pa-3 mb-4 d-flex align-center gap-2 flex-wrap" Style="background-color: #242424; border-radius: 16px;">
+    <MudText Typo="Typo.caption" Style="color: #9e9e9e; font-weight: 600;" Class="mr-2">FILTER:</MudText>
+    <MudChip T="Guid?" Size="Size.Small" Variant="@(_selectedMemberId == null ? Variant.Filled : Variant.Outlined)"
+             Color="Color.Success" OnClick="@(() => FilterByMember(null))">
+        Alle Mitglieder
+    </MudChip>
+    @foreach (var member in _familyMembers)
+    {
+        <MudChip T="Guid?" Size="Size.Small" Variant="@(_selectedMemberId == member.Id ? Variant.Filled : Variant.Outlined)"
+                 Style="@($"background-color: {(_selectedMemberId == member.Id ? member.ColorHex : "transparent")}; color: {(_selectedMemberId == member.Id ? "white" : member.ColorHex)}; border-color: {member.ColorHex};")"
+                 OnClick="@(() => FilterByMember(member.Id))">
+            @member.Name
+        </MudChip>
+    }
+</MudPaper>
+
+@if (_isLoading)
+{
+    <div class="d-flex justify-center pa-8">
+        <MudProgressCircular Color="Color.Success" Indeterminate="true" />
+    </div>
+}
+else if (_events.Count == 0)
+{
+    <MudPaper Elevation="0" Class="pa-12 text-center" Style="background-color: #242424; border-radius: 16px;">
+        <MudIcon Icon="@Icons.Material.Filled.EventAvailable" Size="Size.Large" Color="Color.Success" Class="mb-3" />
+        <MudText Typo="Typo.h6">Keine Termine im gewählten Zeitraum</MudText>
+        <MudText Typo="Typo.body2" Color="Color.Secondary" Class="mb-4">
+            Legen Sie neue Termine an oder synchronisieren Sie Termine aus Google Kalender.
+        </MudText>
+        <MudButton Variant="Variant.Filled" Color="Color.Success" StartIcon="@Icons.Material.Filled.Add" OnClick="@OpenAddDialog">
+            Termin eintragen
+        </MudButton>
+    </MudPaper>
+}
+else
+{
+    <MudGrid>
+        @foreach (var ev in _events)
+        {
+            <MudItem xs="12" sm="6" md="4">
+                <MudCard Elevation="0" Style="background-color: #242424; border: 1px solid rgba(255,255,255,0.06); border-radius: 16px; height: 100%;">
+                    <MudCardHeader>
+                        <CardHeaderAvatar>
+                            <div style="width: 12px; height: 42px; border-radius: 6px; background-color: @(ev.FamilyMemberColorHex ?? "#4CAF50");"></div>
+                        </CardHeaderAvatar>
+                        <CardHeaderContent>
+                            <MudText Typo="Typo.subtitle1" Style="font-weight: 600;">@ev.Title</MudText>
+                            <MudText Typo="Typo.caption" Color="Color.Secondary">
+                                @ev.StartTime.ToString("dddd, dd. MMMM yyyy", new System.Globalization.CultureInfo("de-DE"))
+                            </MudText>
+                        </CardHeaderContent>
+                        <CardHeaderActions>
+                            <MudIconButton Icon="@Icons.Material.Filled.Delete" Size="Size.Small" Color="Color.Default"
+                                           OnClick="@(() => DeleteEvent(ev.Id))" />
+                        </CardHeaderActions>
+                    </MudCardHeader>
+                    <MudCardContent Class="pt-0">
+                        <div class="d-flex align-center gap-2 mb-2">
+                            <MudIcon Icon="@Icons.Material.Filled.Schedule" Size="Size.Small" Color="Color.Secondary" />
+                            <MudText Typo="Typo.body2">
+                                @(ev.IsAllDay ? "Ganztägig" : $"{ev.StartTime:HH:mm} - {ev.EndTime:HH:mm} Uhr")
+                            </MudText>
+                        </div>
+                        @if (!string.IsNullOrWhiteSpace(ev.Location))
+                        {
+                            <div class="d-flex align-center gap-2 mb-2">
+                                <MudIcon Icon="@Icons.Material.Filled.Place" Size="Size.Small" Color="Color.Secondary" />
+                                <MudText Typo="Typo.body2">@ev.Location</MudText>
+                            </div>
+                        }
+                        @if (!string.IsNullOrWhiteSpace(ev.Description))
+                        {
+                            <MudText Typo="Typo.caption" Color="Color.Secondary" Class="mt-2">
+                                @ev.Description
+                            </MudText>
+                        }
+                    </MudCardContent>
+                    <MudCardActions Class="d-flex justify-space-between px-4 pb-3">
+                        @if (!string.IsNullOrWhiteSpace(ev.FamilyMemberName))
+                        {
+                            <MudChip T="string" Size="Size.Small" Variant="Variant.Filled"
+                                     Style="@($"background-color: {ev.FamilyMemberColorHex ?? "#4CAF50"}25; color: {ev.FamilyMemberColorHex ?? "#4CAF50"};")">
+                                @ev.FamilyMemberName
+                            </MudChip>
+                        }
+                        @if (ev.SyncStatus == GoogleSyncStatus.Synced)
+                        {
+                            <MudTooltip Text="Mit Google Kalender synchronisiert">
+                                <MudIcon Icon="@Icons.Material.Filled.CloudDone" Size="Size.Small" Color="Color.Success" />
+                            </MudTooltip>
+                        }
+                    </MudCardActions>
+                </MudCard>
+            </MudItem>
+        }
+    </MudGrid>
+}
+
+<!-- Dialog für neuen Termin -->
+<MudDialog @bind-Visible="@_dialogVisible" Options="@_dialogOptions">
+    <TitleContent>
+        <MudText Typo="Typo.h6">Neuen Termin anlegen</MudText>
+    </TitleContent>
+    <DialogContent>
+        <MudTextField @bind-Value="@_newTitle" Label="Titel des Termins" Required="true" Variant="Variant.Outlined" Class="mb-3" />
+        <MudTextField @bind-Value="@_newLocation" Label="Ort" Variant="Variant.Outlined" Class="mb-3" />
+        <MudTextField @bind-Value="@_newDescription" Label="Beschreibung / Notizen" Lines="2" Variant="Variant.Outlined" Class="mb-3" />
+
+        <div class="d-flex gap-3 mb-3">
+            <MudDatePicker Label="Datum" @bind-Date="@_newDate" Variant="Variant.Outlined" />
+            <MudTimePicker Label="Startzeit" @bind-Time="@_newStartTime" Variant="Variant.Outlined" />
+            <MudTimePicker Label="Endzeit" @bind-Time="@_newEndTime" Variant="Variant.Outlined" />
+        </div>
+
+        <MudCheckBox T="bool" @bind-Value="@_newIsAllDay" Label="Ganztägiger Termin" Color="Color.Success" Class="mb-3" />
+
+        <MudSelect T="Guid?" Label="Familienmitglied zuordnen" @bind-Value="@_newMemberId" Variant="Variant.Outlined">
+            <MudSelectItem T="Guid?" Value="@((Guid?)null)">Keine Zuordnung (Alle)</MudSelectItem>
+            @foreach (var member in _familyMembers)
+            {
+                <MudSelectItem T="Guid?" Value="@((Guid?)member.Id)">@member.Name (@member.Role)</MudSelectItem>
+            }
+        </MudSelect>
+    </DialogContent>
+    <DialogActions>
+        <MudButton OnClick="@(() => _dialogVisible = false)">Abbrechen</MudButton>
+        <MudButton Color="Color.Success" Variant="Variant.Filled" OnClick="@SaveNewEvent">Speichern</MudButton>
+    </DialogActions>
+</MudDialog>
+
+@code {
+    private List<CalendarEventDto> _events = [];
+    private List<FamilyMemberDto> _familyMembers = [];
+    private Guid? _selectedMemberId = null;
+    private bool _isLoading = true;
+    private bool _isSyncing = false;
+
+    // Dialog Felder
+    private bool _dialogVisible = false;
+    private DialogOptions _dialogOptions = new() { MaxWidth = MaxWidth.Small, FullWidth = true };
+    private string _newTitle = string.Empty;
+    private string _newLocation = string.Empty;
+    private string _newDescription = string.Empty;
+    private DateTime? _newDate = DateTime.Today;
+    private TimeSpan? _newStartTime = new TimeSpan(14, 0, 0);
+    private TimeSpan? _newEndTime = new TimeSpan(15, 0, 0);
+    private bool _newIsAllDay = false;
+    private Guid? _newMemberId = null;
+
+    protected override async Task OnInitializedAsync()
+    {
+        _familyMembers = await _familyMemberService.GetAllAsync();
+        await LoadEventsAsync();
+    }
+
+    private async Task LoadEventsAsync()
+    {
+        _isLoading = true;
+        try
+        {
+            _events = await _calendarService.GetEventsAsync(familyMemberId: _selectedMemberId);
+        }
+        finally
+        {
+            _isLoading = false;
+        }
+    }
+
+    private async Task FilterByMember(Guid? memberId)
+    {
+        _selectedMemberId = memberId;
+        await LoadEventsAsync();
+    }
+
+    private void OpenAddDialog()
+    {
+        _newTitle = string.Empty;
+        _newLocation = string.Empty;
+        _newDescription = string.Empty;
+        _newDate = DateTime.Today;
+        _newStartTime = new TimeSpan(14, 0, 0);
+        _newEndTime = new TimeSpan(15, 0, 0);
+        _newIsAllDay = false;
+        _newMemberId = _selectedMemberId;
+        _dialogVisible = true;
+    }
+
+    private async Task SaveNewEvent()
+    {
+        if (string.IsNullOrWhiteSpace(_newTitle))
+        {
+            _snackbar.Add("Bitte geben Sie einen Titel ein.", Severity.Warning);
+            return;
+        }
+
+        DateTime date = _newDate ?? DateTime.Today;
+        DateTime start = _newIsAllDay ? date : date.Add(_newStartTime ?? TimeSpan.Zero);
+        DateTime end = _newIsAllDay ? date.AddDays(1).AddTicks(-1) : date.Add(_newEndTime ?? TimeSpan.FromHours(1));
+
+        CreateCalendarEventDto dto = new(
+            _newTitle.Trim(),
+            _newDescription.Trim(),
+            _newLocation.Trim(),
+            start,
+            end,
+            _newIsAllDay,
+            _newMemberId
+        );
+
+        await _calendarService.CreateAsync(dto);
+        _snackbar.Add("Termin erfolgreich angelegt!", Severity.Success);
+        _dialogVisible = false;
+        await LoadEventsAsync();
+    }
+
+    private async Task DeleteEvent(Guid id)
+    {
+        await _calendarService.DeleteAsync(id);
+        _snackbar.Add("Termin gelöscht.", Severity.Info);
+        await LoadEventsAsync();
+    }
+
+    private async Task SyncGoogleCalendar()
+    {
+        _isSyncing = true;
+        try
+        {
+            int synced = await _calendarService.SyncWithGoogleCalendarAsync(_selectedMemberId);
+            _snackbar.Add($"{synced} Termine mit Google Kalender synchronisiert!", Severity.Success);
+            await LoadEventsAsync();
+        }
+        catch (Exception ex)
+        {
+            _snackbar.Add($"Fehler bei der Google Kalender Synchronisation: {ex.Message}", Severity.Error);
+        }
+        finally
+        {
+            _isSyncing = false;
+        }
+    }
+}

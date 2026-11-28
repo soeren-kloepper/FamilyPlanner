@@ -1,0 +1,185 @@
+@page "/familie"
+@inject IFamilyMemberService _familyMemberService
+@inject ISnackbar _snackbar
+
+<PageTitle>Familienprofile - FamilyPlanner</PageTitle>
+
+<div class="d-flex justify-space-between align-center mb-4 flex-wrap gap-2">
+    <div>
+        <MudText Typo="Typo.h5" Style="font-weight: 700;">Familienmitglieder</MudText>
+        <MudText Typo="Typo.body2" Color="Color.Secondary">
+            Verwalten Sie die Profile Ihrer Familienmitglieder, individuelle Farbkodierungen und Google Kalender IDs.
+        </MudText>
+    </div>
+    <MudButton Variant="Variant.Filled" Color="Color.Success" StartIcon="@Icons.Material.Filled.PersonAdd"
+               OnClick="@OpenAddDialog">
+        Mitglied hinzufügen
+    </MudButton>
+</div>
+
+@if (_isLoading)
+{
+    <div class="d-flex justify-center pa-8">
+        <MudProgressCircular Color="Color.Success" Indeterminate="true" />
+    </div>
+}
+else
+{
+    <MudGrid>
+        @foreach (var member in _members)
+        {
+            <MudItem xs="12" sm="6" md="4">
+                <MudCard Elevation="0" Style="background-color: #242424; border: 1px solid rgba(255,255,255,0.06); border-radius: 16px;">
+                    <MudCardHeader>
+                        <CardHeaderAvatar>
+                            <MudAvatar Style="@($"background-color: {member.ColorHex}; color: white; width: 48px; height: 48px; font-weight: 700;")">
+                                @member.Name.Substring(0, 1).ToUpper()
+                            </MudAvatar>
+                        </CardHeaderAvatar>
+                        <CardHeaderContent>
+                            <MudText Typo="Typo.h6" Style="font-weight: 700;">@member.Name</MudText>
+                            <MudChip T="string" Size="Size.Small" Variant="Variant.Outlined"
+                                     Style="@($"color: {member.ColorHex}; border-color: {member.ColorHex};")">
+                                @member.Role
+                            </MudChip>
+                        </CardHeaderContent>
+                        <CardHeaderActions>
+                            <MudIconButton Icon="@Icons.Material.Filled.Delete" Size="Size.Small" Color="Color.Default"
+                                           OnClick="@(() => DeleteMemberAsync(member.Id))" />
+                        </CardHeaderActions>
+                    </MudCardHeader>
+
+                    <MudCardContent Class="pt-0">
+                        @if (!string.IsNullOrWhiteSpace(member.Email))
+                        {
+                            <div class="d-flex align-center gap-2 mb-1 text-secondary" style="font-size: 13px;">
+                                <MudIcon Icon="@Icons.Material.Filled.Email" Size="Size.Small" />
+                                <span>@member.Email</span>
+                            </div>
+                        }
+
+                        @if (!string.IsNullOrWhiteSpace(member.GoogleCalendarId))
+                        {
+                            <div class="d-flex align-center gap-2 mb-1 text-secondary" style="font-size: 13px;">
+                                <MudIcon Icon="@Icons.Material.Filled.CloudSync" Size="Size.Small" Color="Color.Success" />
+                                <span>Google: @member.GoogleCalendarId</span>
+                            </div>
+                        }
+
+                        @if (member.BirthDate.HasValue)
+                        {
+                            <div class="d-flex align-center gap-2 text-secondary" style="font-size: 13px;">
+                                <MudIcon Icon="@Icons.Material.Filled.Cake" Size="Size.Small" />
+                                <span>Geburtstag: @member.BirthDate.Value.ToString("dd.MM.yyyy")</span>
+                            </div>
+                        }
+                    </MudCardContent>
+                </MudCard>
+            </MudItem>
+        }
+    </MudGrid>
+}
+
+<!-- Dialog: Mitglied hinzufügen -->
+<MudDialog @bind-Visible="@_dialogVisible" Options="@_dialogOptions">
+    <TitleContent>
+        <MudText Typo="Typo.h6">Neues Familienmitglied anlegen</MudText>
+    </TitleContent>
+    <DialogContent>
+        <MudTextField @bind-Value="@_newName" Label="Name" Required="true" Variant="Variant.Outlined" Class="mb-3" />
+        <MudTextField @bind-Value="@_newRole" Label="Rolle (z. B. Vater, Mutter, Kind, Schüler)" Required="true" Variant="Variant.Outlined" Class="mb-3" />
+        <MudTextField @bind-Value="@_newEmail" Label="E-Mail-Adresse (optional)" Variant="Variant.Outlined" Class="mb-3" />
+        <MudTextField @bind-Value="@_newGoogleCalendarId" Label="Google Kalender ID / E-Mail (optional)" Variant="Variant.Outlined" Class="mb-3"
+                      HelperText="z. B. soeren.kloepper@gmail.com für Google Sync" />
+        <MudDatePicker @bind-Date="@_newBirthDate" Label="Geburtsdatum (optional)" Variant="Variant.Outlined" Class="mb-3" />
+
+        <MudSelect T="string" @bind-Value="@_newColorHex" Label="Profilfarbe" Variant="Variant.Outlined">
+            <MudSelectItem Value="@("#4CAF50")">Grün (#4CAF50)</MudSelectItem>
+            <MudSelectItem Value="@("#2196F3")">Blau (#2196F3)</MudSelectItem>
+            <MudSelectItem Value="@("#E91E63")">Pink (#E91E63)</MudSelectItem>
+            <MudSelectItem Value="@("#FF9800")">Orange (#FF9800)</MudSelectItem>
+            <MudSelectItem Value="@("#9C27B0")">Lila (#9C27B0)</MudSelectItem>
+            <MudSelectItem Value="@("#00BCD4")">Türkis (#00BCD4)</MudSelectItem>
+            <MudSelectItem Value="@("#F44336")">Rot (#F44336)</MudSelectItem>
+        </MudSelect>
+    </DialogContent>
+    <DialogActions>
+        <MudButton OnClick="@(() => _dialogVisible = false)">Abbrechen</MudButton>
+        <MudButton Color="Color.Success" Variant="Variant.Filled" OnClick="@SaveMemberAsync">Speichern</MudButton>
+    </DialogActions>
+</MudDialog>
+
+@code {
+    private List<FamilyMemberDto> _members = [];
+    private bool _isLoading = true;
+
+    // Dialog
+    private bool _dialogVisible = false;
+    private DialogOptions _dialogOptions = new() { MaxWidth = MaxWidth.Small, FullWidth = true };
+    private string _newName = string.Empty;
+    private string _newRole = "Mitglied";
+    private string _newEmail = string.Empty;
+    private string _newGoogleCalendarId = string.Empty;
+    private DateTime? _newBirthDate = null;
+    private string _newColorHex = "#4CAF50";
+
+    protected override async Task OnInitializedAsync()
+    {
+        await LoadMembersAsync();
+    }
+
+    private async Task LoadMembersAsync()
+    {
+        _isLoading = true;
+        try
+        {
+            _members = await _familyMemberService.GetAllAsync();
+        }
+        finally
+        {
+            _isLoading = false;
+        }
+    }
+
+    private void OpenAddDialog()
+    {
+        _newName = string.Empty;
+        _newRole = "Mitglied";
+        _newEmail = string.Empty;
+        _newGoogleCalendarId = string.Empty;
+        _newBirthDate = null;
+        _newColorHex = "#4CAF50";
+        _dialogVisible = true;
+    }
+
+    private async Task SaveMemberAsync()
+    {
+        if (string.IsNullOrWhiteSpace(_newName))
+        {
+            _snackbar.Add("Bitte geben Sie einen Namen an.", Severity.Warning);
+            return;
+        }
+
+        CreateFamilyMemberDto dto = new(
+            _newName.Trim(),
+            _newRole.Trim(),
+            _newColorHex,
+            "Face",
+            string.IsNullOrWhiteSpace(_newEmail) ? null : _newEmail.Trim(),
+            string.IsNullOrWhiteSpace(_newGoogleCalendarId) ? null : _newGoogleCalendarId.Trim(),
+            _newBirthDate
+        );
+
+        await _familyMemberService.CreateAsync(dto);
+        _dialogVisible = false;
+        _snackbar.Add($"Familienmitglied '{_newName}' erfolgreich angelegt!", Severity.Success);
+        await LoadMembersAsync();
+    }
+
+    private async Task DeleteMemberAsync(Guid id)
+    {
+        await _familyMemberService.DeleteAsync(id);
+        _snackbar.Add("Mitglied deaktiviert.", Severity.Info);
+        await LoadMembersAsync();
+    }
+}

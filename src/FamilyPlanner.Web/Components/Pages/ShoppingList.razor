@@ -1,0 +1,305 @@
+@page "/einkaufsliste"
+@inject IShoppingListService _shoppingListService
+@inject IFamilyMemberService _familyMemberService
+@inject ISnackbar _snackbar
+
+<PageTitle>Einkaufsliste - FamilyPlanner</PageTitle>
+
+<div class="d-flex justify-space-between align-center mb-4 flex-wrap gap-2">
+    <div>
+        <MudText Typo="Typo.h5" Style="font-weight: 700;">Einkaufsliste</MudText>
+        <MudText Typo="Typo.body2" Color="Color.Secondary">
+            Abgehakte Artikel werden automatisch direkt in die Vorratskammer übernommen.
+        </MudText>
+    </div>
+    <div class="d-flex gap-2">
+        <MudButton Variant="Variant.Outlined" Color="Color.Error" StartIcon="@Icons.Material.Filled.ClearAll"
+                   OnClick="@ClearPurchasedItems" Disabled="@(!_items.Any(i => i.IsPurchased))">
+            Erledigte aufräumen
+        </MudButton>
+        <MudButton Variant="Variant.Filled" Color="Color.Success" StartIcon="@Icons.Material.Filled.Add"
+                   OnClick="@OpenAddDialog">
+            Artikel hinzufügen
+        </MudButton>
+    </div>
+</div>
+
+<!-- Schnell-Hinzufügen Zeile -->
+<MudPaper Elevation="0" Class="pa-3 mb-4" Style="background-color: #242424; border-radius: 16px;">
+    <div class="d-flex gap-2 align-center flex-wrap">
+        <MudTextField @bind-Value="@_quickName" Placeholder="Artikelname (z. B. Milch, Äpfel, Nudeln)..."
+                      Variant="Variant.Outlined" Margin="Margin.Dense" Style="flex: 2; min-width: 180px;"
+                      OnKeyDown="@(async (e) => { if (e.Key == "Enter") await QuickAddAsync(); })" />
+
+        <MudNumericField @bind-Value="@_quickQuantity" Min="0.1m" Step="1m" Variant="Variant.Outlined"
+                         Margin="Margin.Dense" Style="width: 90px;" />
+
+        <MudSelect T="string" @bind-Value="@_quickUnit" Variant="Variant.Outlined" Margin="Margin.Dense" Style="width: 100px;">
+            <MudSelectItem Value="@("Stk")">Stk</MudSelectItem>
+            <MudSelectItem Value="@("g")">g</MudSelectItem>
+            <MudSelectItem Value="@("kg")">kg</MudSelectItem>
+            <MudSelectItem Value="@("ml")">ml</MudSelectItem>
+            <MudSelectItem Value="@("l")">l</MudSelectItem>
+            <MudSelectItem Value="@("Packung")">Packung</MudSelectItem>
+            <MudSelectItem Value="@("Bund")">Bund</MudSelectItem>
+            <MudSelectItem Value="@("Dose")">Dose</MudSelectItem>
+        </MudSelect>
+
+        <MudSelect T="string" @bind-Value="@_quickCategory" Variant="Variant.Outlined" Margin="Margin.Dense" Style="width: 150px;">
+            <MudSelectItem Value="@("Obst & Gemüse")">Obst & Gemüse</MudSelectItem>
+            <MudSelectItem Value="@("Milchprodukte")">Milchprodukte</MudSelectItem>
+            <MudSelectItem Value="@("Fleisch & Fisch")">Fleisch & Fisch</MudSelectItem>
+            <MudSelectItem Value="@("Nudeln & Getreide")">Nudeln & Getreide</MudSelectItem>
+            <MudSelectItem Value="@("Konserven")">Konserven</MudSelectItem>
+            <MudSelectItem Value="@("Kräuter & Gewürze")">Kräuter</MudSelectItem>
+            <MudSelectItem Value="@("Getränke")">Getränke</MudSelectItem>
+            <MudSelectItem Value="@("Haushalt")">Haushalt</MudSelectItem>
+            <MudSelectItem Value="@("Allgemein")">Allgemein</MudSelectItem>
+        </MudSelect>
+
+        <MudButton Variant="Variant.Filled" Color="Color.Success" OnClick="@QuickAddAsync"
+                   StartIcon="@Icons.Material.Filled.Add" Style="height: 40px;">
+            Hinzufügen
+        </MudButton>
+    </div>
+</MudPaper>
+
+@if (_isLoading)
+{
+    <div class="d-flex justify-center pa-8">
+        <MudProgressCircular Color="Color.Success" Indeterminate="true" />
+    </div>
+}
+else
+{
+    <!-- Filter Tabs -->
+    <MudTabs Elevation="0" Rounded="true" ApplyEffectsToContainer="true" TabPanelsClass="pt-4" Color="Color.Success">
+        <MudTabPanel Text="@($"Offen ({_items.Count(i => !i.IsPurchased)})")">
+            @RenderItemList(_items.Where(i => !i.IsPurchased).ToList(), false)
+        </MudTabPanel>
+        <MudTabPanel Text="@($"Gekauft ({_items.Count(i => i.IsPurchased)})")">
+            @RenderItemList(_items.Where(i => i.IsPurchased).ToList(), true)
+        </MudTabPanel>
+        <MudTabPanel Text="@($"Alle ({_items.Count})")">
+            @RenderItemList(_items, null)
+        </MudTabPanel>
+    </MudTabs>
+}
+
+<!-- Vollständiger Hinzufügen-Dialog -->
+<MudDialog @bind-Visible="@_dialogVisible" Options="@_dialogOptions">
+    <TitleContent>
+        <MudText Typo="Typo.h6">Artikel zur Einkaufsliste hinzufügen</MudText>
+    </TitleContent>
+    <DialogContent>
+        <MudTextField @bind-Value="@_newName" Label="Artikelname" Required="true" Variant="Variant.Outlined" Class="mb-3" />
+
+        <div class="d-flex gap-3 mb-3">
+            <MudNumericField @bind-Value="@_newQuantity" Label="Menge" Min="0.1m" Variant="Variant.Outlined" />
+            <MudSelect T="string" @bind-Value="@_newUnit" Label="Einheit" Variant="Variant.Outlined">
+                <MudSelectItem Value="@("Stk")">Stk</MudSelectItem>
+                <MudSelectItem Value="@("g")">g</MudSelectItem>
+                <MudSelectItem Value="@("kg")">kg</MudSelectItem>
+                <MudSelectItem Value="@("ml")">ml</MudSelectItem>
+                <MudSelectItem Value="@("l")">l</MudSelectItem>
+                <MudSelectItem Value="@("Packung")">Packung</MudSelectItem>
+                <MudSelectItem Value="@("Dose")">Dose</MudSelectItem>
+                <MudSelectItem Value="@("Bund")">Bund</MudSelectItem>
+            </MudSelect>
+        </div>
+
+        <MudSelect T="string" @bind-Value="@_newCategory" Label="Kategorie" Variant="Variant.Outlined" Class="mb-3">
+            <MudSelectItem Value="@("Obst & Gemüse")">Obst & Gemüse</MudSelectItem>
+            <MudSelectItem Value="@("Milchprodukte")">Milchprodukte</MudSelectItem>
+            <MudSelectItem Value="@("Fleisch & Fisch")">Fleisch & Fisch</MudSelectItem>
+            <MudSelectItem Value="@("Nudeln & Getreide")">Nudeln & Getreide</MudSelectItem>
+            <MudSelectItem Value="@("Konserven")">Konserven</MudSelectItem>
+            <MudSelectItem Value="@("Kräuter & Gewürze")">Kräuter</MudSelectItem>
+            <MudSelectItem Value="@("Getränke")">Getränke</MudSelectItem>
+            <MudSelectItem Value="@("Haushalt")">Haushalt</MudSelectItem>
+            <MudSelectItem Value="@("Allgemein")">Allgemein</MudSelectItem>
+        </MudSelect>
+
+        <MudSelect T="Guid?" @bind-Value="@_newMemberId" Label="Zugewiesen an" Variant="Variant.Outlined" Class="mb-3">
+            <MudSelectItem T="Guid?" Value="@((Guid?)null)">Niemand speziell</MudSelectItem>
+            @foreach (var m in _familyMembers)
+            {
+                <MudSelectItem T="Guid?" Value="@((Guid?)m.Id)">@m.Name (@m.Role)</MudSelectItem>
+            }
+        </MudSelect>
+
+        <MudTextField @bind-Value="@_newNote" Label="Notiz / Details" Variant="Variant.Outlined" Lines="2" />
+    </DialogContent>
+    <DialogActions>
+        <MudButton OnClick="@(() => _dialogVisible = false)">Abbrechen</MudButton>
+        <MudButton Color="Color.Success" Variant="Variant.Filled" OnClick="@SaveDialogAsync">Speichern</MudButton>
+    </DialogActions>
+</MudDialog>
+
+@code {
+    private List<ShoppingListItemDto> _items = [];
+    private List<FamilyMemberDto> _familyMembers = [];
+    private bool _isLoading = true;
+
+    // Schnell-Hinzufügen
+    private string _quickName = string.Empty;
+    private decimal _quickQuantity = 1;
+    private string _quickUnit = "Stk";
+    private string _quickCategory = "Allgemein";
+
+    // Dialog
+    private bool _dialogVisible = false;
+    private DialogOptions _dialogOptions = new() { MaxWidth = MaxWidth.Small, FullWidth = true };
+    private string _newName = string.Empty;
+    private decimal _newQuantity = 1;
+    private string _newUnit = "Stk";
+    private string _newCategory = "Allgemein";
+    private string _newNote = string.Empty;
+    private Guid? _newMemberId = null;
+
+    protected override async Task OnInitializedAsync()
+    {
+        _familyMembers = await _familyMemberService.GetAllAsync();
+        await LoadItemsAsync();
+    }
+
+    private async Task LoadItemsAsync()
+    {
+        _isLoading = true;
+        try
+        {
+            _items = await _shoppingListService.GetAllAsync();
+        }
+        finally
+        {
+            _isLoading = false;
+        }
+    }
+
+    private async Task TogglePurchasedAsync(Guid id, bool isPurchased)
+    {
+        await _shoppingListService.SetPurchasedStatusAsync(id, isPurchased);
+        if (isPurchased)
+        {
+            _snackbar.Add("Artikel gekauft und automatisch zur Vorratskammer hinzugefügt!", Severity.Success);
+        }
+        await LoadItemsAsync();
+    }
+
+    private async Task QuickAddAsync()
+    {
+        if (string.IsNullOrWhiteSpace(_quickName))
+        {
+            return;
+        }
+
+        CreateShoppingListItemDto dto = new(
+            _quickName.Trim(),
+            _quickQuantity,
+            _quickUnit,
+            _quickCategory,
+            string.Empty,
+            null
+        );
+
+        await _shoppingListService.CreateAsync(dto);
+        _quickName = string.Empty;
+        _quickQuantity = 1;
+        _snackbar.Add("Artikel zur Einkaufsliste hinzugefügt!", Severity.Success);
+        await LoadItemsAsync();
+    }
+
+    private void OpenAddDialog()
+    {
+        _newName = string.Empty;
+        _newQuantity = 1;
+        _newUnit = "Stk";
+        _newCategory = "Allgemein";
+        _newNote = string.Empty;
+        _newMemberId = null;
+        _dialogVisible = true;
+    }
+
+    private async Task SaveDialogAsync()
+    {
+        if (string.IsNullOrWhiteSpace(_newName))
+        {
+            _snackbar.Add("Bitte geben Sie einen Artikelnamen ein.", Severity.Warning);
+            return;
+        }
+
+        CreateShoppingListItemDto dto = new(
+            _newName.Trim(),
+            _newQuantity,
+            _newUnit,
+            _newCategory,
+            _newNote.Trim(),
+            _newMemberId
+        );
+
+        await _shoppingListService.CreateAsync(dto);
+        _dialogVisible = false;
+        _snackbar.Add("Artikel hinzugefügt!", Severity.Success);
+        await LoadItemsAsync();
+    }
+
+    private async Task DeleteItemAsync(Guid id)
+    {
+        await _shoppingListService.DeleteAsync(id);
+        _snackbar.Add("Artikel gelöscht.", Severity.Info);
+        await LoadItemsAsync();
+    }
+
+    private async Task ClearPurchasedItems()
+    {
+        int count = await _shoppingListService.ClearPurchasedItemsAsync();
+        _snackbar.Add($"{count} erledigte Artikel wurden aufgeräumt.", Severity.Success);
+        await LoadItemsAsync();
+    }
+
+    private RenderFragment RenderItemList(List<ShoppingListItemDto> list, bool? purchasedFilter) => __builder =>
+    {
+        if (list.Count == 0)
+        {
+            <MudPaper Elevation="0" Class="pa-8 text-center" Style="background-color: #242424; border-radius: 16px;">
+                <MudIcon Icon="@Icons.Material.Filled.CheckCircleOutline" Size="Size.Large" Color="Color.Success" Class="mb-2" />
+                <MudText Typo="Typo.body1">Keine Artikel in dieser Ansicht.</MudText>
+            </MudPaper>
+        }
+        else
+        {
+            <MudPaper Elevation="0" Style="background-color: #242424; border: 1px solid rgba(255,255,255,0.06); border-radius: 16px;">
+                <MudList T="ShoppingListItemDto" Dense="true" Class="pa-2">
+                    @foreach (var item in list)
+                    {
+                        <MudListItem T="ShoppingListItemDto" Class="pa-2 my-1" Style="@($"border-radius: 12px; background: {(item.IsPurchased ? "rgba(255,255,255,0.01)" : "rgba(255,255,255,0.03)")};")">
+                            <div class="d-flex justify-space-between align-center width-100">
+                                <div class="d-flex align-center gap-3">
+                                    <MudCheckBox T="bool" Value="@item.IsPurchased" Color="Color.Success"
+                                                 ValueChanged="@((bool val) => TogglePurchasedAsync(item.Id, val))" />
+                                    <div>
+                                        <MudText Typo="Typo.body1" Style="@($"font-weight: 500; {(item.IsPurchased ? "text-decoration: line-through; color: #757575;" : "")}")">
+                                            @item.Name
+                                        </MudText>
+                                        <MudText Typo="Typo.caption" Color="Color.Secondary">
+                                            @item.Quantity @item.Unit &bull; @item.Category
+                                            @(!string.IsNullOrWhiteSpace(item.AssignedFamilyMemberName) ? $" &bull; ({item.AssignedFamilyMemberName})" : "")
+                                            @(!string.IsNullOrWhiteSpace(item.Note) ? $" &bull; {item.Note}" : "")
+                                        </MudText>
+                                    </div>
+                                </div>
+                                <div class="d-flex align-center gap-2">
+                                    <MudChip T="string" Size="Size.Small" Variant="Variant.Outlined" Color="Color.Default">
+                                        @item.Category
+                                    </MudChip>
+                                    <MudIconButton Icon="@Icons.Material.Filled.Delete" Size="Size.Small" Color="Color.Default"
+                                                   OnClick="@(() => DeleteItemAsync(item.Id))" />
+                                </div>
+                            </div>
+                        </MudListItem>
+                    }
+                </MudList>
+            </MudPaper>
+        }
+    };
+}
