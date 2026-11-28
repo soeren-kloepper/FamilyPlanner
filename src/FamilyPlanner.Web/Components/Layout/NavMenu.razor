@@ -1,0 +1,51 @@
+﻿@inject NavigationManager _navigationManager
+
+<div class="pa-4 d-flex align-center gap-3">
+    <div style="background: linear-gradient(135deg, #4CAF50, #2E7D32); border-radius: 12px; width: 38px; height: 38px; display: flex; align-items: center; justify-content: center; box-shadow: 0 4px 10px rgba(76,175,80,0.3);">
+        <MudIcon Icon="@Icons.Material.Filled.FamilyRestroom" Style="color: white; font-size: 24px;" />
+    </div>
+    <div>
+        <MudText Typo="Typo.h6" Style="font-weight: 700; letter-spacing: 0.5px;">FamilyPlanner</MudText>
+        <MudText Typo="Typo.caption" Style="color: #81c784;">Familienorganisation</MudText>
+    </div>
+</div>
+
+<MudDivider Class="my-2" Style="opacity: 0.15;" />
+
+<MudNavMenu Rounded="true" Margin="Margin.Dense" Class="px-3">
+    <MudNavLink Href="" Match="NavLinkMatch.All" Icon="@Icons.Material.Filled.Dashboard">
+        Übersicht
+    </MudNavLink>
+
+    <MudNavLink Href="kalender" Match="NavLinkMatch.Prefix" Icon="@Icons.Material.Filled.CalendarMonth">
+        Terminkalender
+    </MudNavLink>
+
+    <MudNavLink Href="einkaufsliste" Match="NavLinkMatch.Prefix" Icon="@Icons.Material.Filled.ShoppingCart">
+        Einkaufsliste
+    </MudNavLink>
+
+    <MudNavLink Href="rezepte" Match="NavLinkMatch.Prefix" Icon="@Icons.Material.Filled.MenuBook">
+        Rezepte
+    </MudNavLink>
+
+    <MudNavLink Href="vorrat" Match="NavLinkMatch.Prefix" Icon="@Icons.Material.Filled.Kitchen">
+        Vorratskammer
+    </MudNavLink>
+
+    <MudNavLink Href="essensplanung" Match="NavLinkMatch.Prefix" Icon="@Icons.Material.Filled.RestaurantMenu">
+        Essensplanung
+    </MudNavLink>
+
+    <MudNavLink Href="stundenplan" Match="NavLinkMatch.Prefix" Icon="@Icons.Material.Filled.School">
+        Stundenplan
+    </MudNavLink>
+
+    <MudDivider Class="my-3" Style="opacity: 0.15;" />
+
+    <MudText Typo="Typo.caption" Class="px-3 text-uppercase" Style="color: #757575; font-weight: 600;">Verwaltung</MudText>
+
+    <MudNavLink Href="familie" Match="NavLinkMatch.Prefix" Icon="@Icons.Material.Filled.People">
+        Familie & Profile
+    </MudNavLink>
+</MudNavMenu>

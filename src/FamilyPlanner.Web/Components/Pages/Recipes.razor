@@ -1,0 +1,461 @@
+@page "/rezepte"
+@inject IRecipeService _recipeService
+@inject IRecipeImportService _recipeImportService
+@inject ISnackbar _snackbar
+
+<PageTitle>Rezepte - FamilyPlanner</PageTitle>
+
+<div class="d-flex justify-space-between align-center mb-4 flex-wrap gap-2">
+    <div>
+        <MudText Typo="Typo.h5" Style="font-weight: 700;">Rezeptsammlung</MudText>
+        <MudText Typo="Typo.body2" Color="Color.Secondary">
+            Rezepte verwalten, per URL oder HTML importieren und beim Kochen automatisch Zutaten aus der Vorratskammer abbuchen.
+        </MudText>
+    </div>
+    <div class="d-flex gap-2">
+        <MudButton Variant="Variant.Outlined" Color="Color.Success" StartIcon="@Icons.Material.Filled.CloudDownload"
+                   OnClick="@OpenImportDialog">
+            Rezept importieren (URL / HTML)
+        </MudButton>
+        <MudButton Variant="Variant.Filled" Color="Color.Success" StartIcon="@Icons.Material.Filled.Add"
+                   OnClick="@OpenCreateDialog">
+            Neues Rezept
+        </MudButton>
+    </div>
+</div>
+
+<!-- Such- & Filterleiste -->
+<MudPaper Elevation="0" Class="pa-3 mb-4 d-flex align-center gap-3 flex-wrap" Style="background-color: #242424; border-radius: 16px;">
+    <MudTextField @bind-Value="@_searchTerm" Placeholder="Rezept suchen..." Variant="Variant.Outlined"
+                  Margin="Margin.Dense" Adornment="Adornment.Start" AdornmentIcon="@Icons.Material.Filled.Search"
+                  Style="max-width: 300px;" Immediate="true" OnKeyUp="@OnSearchChanged" />
+
+    <MudSelect T="RecipeCategory?" Value="@_selectedCategory" Label="Kategorie" Variant="Variant.Outlined"
+               Margin="Margin.Dense" Style="width: 180px;" ValueChanged="@OnCategoryChanged">
+        <MudSelectItem T="RecipeCategory?" Value="@((RecipeCategory?)null)">Alle Kategorien</MudSelectItem>
+        <MudSelectItem T="RecipeCategory?" Value="@((RecipeCategory?)RecipeCategory.MainDish)">Hauptgerichte</MudSelectItem>
+        <MudSelectItem T="RecipeCategory?" Value="@((RecipeCategory?)RecipeCategory.Soup)">Suppen & Eintöpfe</MudSelectItem>
+        <MudSelectItem T="RecipeCategory?" Value="@((RecipeCategory?)RecipeCategory.Salad)">Salate</MudSelectItem>
+        <MudSelectItem T="RecipeCategory?" Value="@((RecipeCategory?)RecipeCategory.Breakfast)">Frühstück</MudSelectItem>
+        <MudSelectItem T="RecipeCategory?" Value="@((RecipeCategory?)RecipeCategory.Dessert)">Desserts</MudSelectItem>
+        <MudSelectItem T="RecipeCategory?" Value="@((RecipeCategory?)RecipeCategory.Snack)">Snacks</MudSelectItem>
+    </MudSelect>
+</MudPaper>
+
+@if (_isLoading)
+{
+    <div class="d-flex justify-center pa-8">
+        <MudProgressCircular Color="Color.Success" Indeterminate="true" />
+    </div>
+}
+else if (_recipes.Count == 0)
+{
+    <MudPaper Elevation="0" Class="pa-12 text-center" Style="background-color: #242424; border-radius: 16px;">
+        <MudIcon Icon="@Icons.Material.Filled.RestaurantMenu" Size="Size.Large" Color="Color.Success" Class="mb-3" />
+        <MudText Typo="Typo.h6">Keine Rezepte gefunden</MudText>
+        <MudText Typo="Typo.body2" Color="Color.Secondary" Class="mb-4">
+            Importieren Sie ein Rezept von einer Koch-Website oder erstellen Sie Ihr erstes Familienrezept.
+        </MudText>
+        <MudButton Variant="Variant.Filled" Color="Color.Success" StartIcon="@Icons.Material.Filled.CloudDownload" OnClick="@OpenImportDialog">
+            Rezept per URL importieren
+        </MudButton>
+    </MudPaper>
+}
+else
+{
+    <MudGrid>
+        @foreach (var recipe in _recipes)
+        {
+            <MudItem xs="12" sm="6" md="4">
+                <MudCard Elevation="0" Style="background-color: #242424; border: 1px solid rgba(255,255,255,0.06); border-radius: 16px; height: 100%; display: flex; flex-direction: column;">
+                    <MudCardHeader>
+                        <CardHeaderContent>
+                            <div class="d-flex justify-space-between align-start">
+                                <MudText Typo="Typo.h6" Style="font-weight: 600; cursor: pointer;" @onclick="@(() => OpenDetailDialog(recipe))">
+                                    @recipe.Title
+                                </MudText>
+                            </div>
+                            <MudChip T="string" Size="Size.Small" Color="Color.Success" Variant="Variant.Outlined" Class="mt-1">
+                                @GetCategoryName(recipe.Category)
+                            </MudChip>
+                        </CardHeaderContent>
+                    </MudCardHeader>
+
+                    <MudCardContent Class="pt-0 flex-grow-1">
+                        <MudText Typo="Typo.body2" Color="Color.Secondary" Class="mb-3" Style="display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;">
+                            @(string.IsNullOrWhiteSpace(recipe.Description) ? "Keine Beschreibung hinterlegt." : recipe.Description)
+                        </MudText>
+
+                        <div class="d-flex gap-4 text-secondary mb-2" style="font-size: 13px;">
+                            <span><MudIcon Icon="@Icons.Material.Filled.Schedule" Size="Size.Small" Class="mr-1" /> @(recipe.PreparationTimeMinutes + recipe.CookingTimeMinutes) Min</span>
+                            <span><MudIcon Icon="@Icons.Material.Filled.Group" Size="Size.Small" Class="mr-1" /> @recipe.Servings Port.</span>
+                            <span><MudIcon Icon="@Icons.Material.Filled.FormatListBulleted" Size="Size.Small" Class="mr-1" /> @recipe.Ingredients.Count Zutaten</span>
+                        </div>
+
+                        <div class="mt-2" style="font-size: 11px; color: #9e9e9e;">
+                            @(recipe.LastCookedDate.HasValue ? $"Zuletzt gekocht: vor {(DateTime.UtcNow - recipe.LastCookedDate.Value).Days} Tagen" : "Noch nie gekocht (Höchste Priorität)")
+                            &bull; @recipe.TimesCooked&times; zubereitet
+                        </div>
+                    </MudCardContent>
+
+                    <MudCardActions Class="d-flex justify-space-between px-4 pb-3">
+                        <MudButton Variant="Variant.Text" Size="Size.Small" Color="Color.Default" OnClick="@(() => OpenDetailDialog(recipe))">
+                            Details
+                        </MudButton>
+                        <MudButton Variant="Variant.Filled" Size="Size.Small" Color="Color.Success" StartIcon="@Icons.Material.Filled.SoupKitchen"
+                                   OnClick="@(() => CookRecipeAsync(recipe))">
+                            Kochen
+                        </MudButton>
+                    </MudCardActions>
+                </MudCard>
+            </MudItem>
+        }
+    </MudGrid>
+}
+
+<!-- Dialog: Rezept Importieren (URL oder HTML) -->
+<MudDialog @bind-Visible="@_importDialogVisible" Options="@_dialogOptions">
+    <TitleContent>
+        <MudText Typo="Typo.h6">Rezept per URL oder HTML importieren</MudText>
+    </TitleContent>
+    <DialogContent>
+        <MudText Typo="Typo.body2" Color="Color.Secondary" Class="mb-3">
+            Geben Sie eine URL einer Rezeptseite ein (z. B. Chefkoch, Essen & Trinken etc.) oder fügen Sie den HTML-Quellcode ein.
+            Der Importeur extrahiert automatisch Titel, Zutaten, Zubereitungsschritte und speichert den Verweis auf das Original.
+        </MudText>
+
+        <MudTextField @bind-Value="@_importUrl" Label="Rezept-URL" Placeholder="https://www.chefkoch.de/rezepte/..."
+                      Variant="Variant.Outlined" Class="mb-3" />
+
+        <MudText Typo="Typo.caption" Class="mb-1" Style="font-weight: 600;">ODER HTML-QUELLCODE EINFÜGEN:</MudText>
+        <MudTextField @bind-Value="@_importHtml" Label="HTML / Quelltext" Lines="5" Variant="Variant.Outlined"
+                      Placeholder="<script type='application/ld+json'>...</script> oder HTML-Ausschnitt" />
+    </DialogContent>
+    <DialogActions>
+        <MudButton OnClick="@(() => _importDialogVisible = false)">Abbrechen</MudButton>
+        <MudButton Color="Color.Success" Variant="Variant.Filled" StartIcon="@Icons.Material.Filled.Download"
+                   OnClick="@PerformImportAsync" Disabled="@_isImporting">
+            @(_isImporting ? "Importiere..." : "Jetzt importieren")
+        </MudButton>
+    </DialogActions>
+</MudDialog>
+
+<!-- Dialog: Rezept-Details & Kochen -->
+<MudDialog @bind-Visible="@_detailDialogVisible" Options="@_largeDialogOptions">
+    <TitleContent>
+        <div class="d-flex justify-space-between align-center">
+            <MudText Typo="Typo.h6">@_selectedRecipe?.Title</MudText>
+            <MudChip T="string" Color="Color.Success" Size="Size.Small">@GetCategoryName(_selectedRecipe?.Category ?? RecipeCategory.MainDish)</MudChip>
+        </div>
+    </TitleContent>
+    <DialogContent>
+        @if (_selectedRecipe is not null)
+        {
+            <MudText Typo="Typo.body1" Class="mb-3">@_selectedRecipe.Description</MudText>
+
+            @if (!string.IsNullOrWhiteSpace(_selectedRecipe.SourceUrl))
+            {
+                <div class="mb-4 pa-2 d-flex align-center gap-2" style="background: rgba(255,255,255,0.03); border-radius: 8px;">
+                    <MudIcon Icon="@Icons.Material.Filled.Link" Size="Size.Small" Color="Color.Success" />
+                    <MudText Typo="Typo.caption">Originalquelle:</MudText>
+                    <a href="@_selectedRecipe.SourceUrl" target="_blank" style="color: #81c784; text-decoration: underline; font-size: 13px;">
+                        @_selectedRecipe.SourceUrl
+                    </a>
+                </div>
+            }
+
+            <MudGrid Class="mb-4">
+                <MudItem xs="12" md="5">
+                    <MudText Typo="Typo.subtitle2" Style="font-weight: 700;" Class="mb-2">Zutaten (@_selectedRecipe.Servings Portionen):</MudText>
+                    <MudPaper Elevation="0" Class="pa-2" Style="background: rgba(255,255,255,0.02); border-radius: 12px;">
+                        <MudList T="RecipeIngredientDto" Dense="true">
+                            @foreach (var ing in _selectedRecipe.Ingredients)
+                            {
+                                <MudListItem T="RecipeIngredientDto" Class="py-1">
+                                    <div class="d-flex justify-space-between">
+                                        <MudText Typo="Typo.body2">@ing.Name</MudText>
+                                        <MudText Typo="Typo.body2" Color="Color.Secondary">@ing.Quantity @ing.Unit</MudText>
+                                    </div>
+                                </MudListItem>
+                            }
+                        </MudList>
+                    </MudPaper>
+                    <MudButton Variant="Variant.Outlined" Color="Color.Success" Size="Size.Small" Class="mt-2 width-100"
+                               StartIcon="@Icons.Material.Filled.AddShoppingCart"
+                               OnClick="@(() => AddIngredientsToShoppingList(_selectedRecipe.Id))">
+                        Zutaten auf Einkaufsliste setzen
+                    </MudButton>
+                </MudItem>
+
+                <MudItem xs="12" md="7">
+                    <MudText Typo="Typo.subtitle2" Style="font-weight: 700;" Class="mb-2">Kochanleitung:</MudText>
+                    <MudPaper Elevation="0" Class="pa-3" Style="background: rgba(255,255,255,0.02); border-radius: 12px; white-space: pre-line;">
+                        <MudText Typo="Typo.body2">@_selectedRecipe.Instructions</MudText>
+                    </MudPaper>
+                </MudItem>
+            </MudGrid>
+        }
+    </DialogContent>
+    <DialogActions>
+        <MudButton Color="Color.Error" Variant="Variant.Text" OnClick="@(() => DeleteRecipeAsync(_selectedRecipe!.Id))">
+            Rezept löschen
+        </MudButton>
+        <MudSpacer />
+        <MudButton OnClick="@(() => _detailDialogVisible = false)">Schließen</MudButton>
+        <MudButton Color="Color.Success" Variant="Variant.Filled" StartIcon="@Icons.Material.Filled.SoupKitchen"
+                   OnClick="@(() => CookRecipeAsync(_selectedRecipe!))">
+            Jetzt kochen (Zutaten abbuchen)
+        </MudButton>
+    </DialogActions>
+</MudDialog>
+
+<!-- Dialog: Neues Rezept manuell erstellen -->
+<MudDialog @bind-Visible="@_createDialogVisible" Options="@_largeDialogOptions">
+    <TitleContent>
+        <MudText Typo="Typo.h6">Neues Rezept anlegen</MudText>
+    </TitleContent>
+    <DialogContent>
+        <MudTextField @bind-Value="@_newTitle" Label="Rezepttitel" Required="true" Variant="Variant.Outlined" Class="mb-3" />
+        <MudTextField @bind-Value="@_newDescription" Label="Kurzbeschreibung" Variant="Variant.Outlined" Class="mb-3" />
+
+        <div class="d-flex gap-3 mb-3">
+            <MudSelect T="RecipeCategory" @bind-Value="@_newCategory" Label="Kategorie" Variant="Variant.Outlined">
+                <MudSelectItem Value="@RecipeCategory.MainDish">Hauptgericht</MudSelectItem>
+                <MudSelectItem Value="@RecipeCategory.Soup">Suppe / Eintopf</MudSelectItem>
+                <MudSelectItem Value="@RecipeCategory.Salad">Salat</MudSelectItem>
+                <MudSelectItem Value="@RecipeCategory.Breakfast">Frühstück</MudSelectItem>
+                <MudSelectItem Value="@RecipeCategory.Dessert">Dessert</MudSelectItem>
+                <MudSelectItem Value="@RecipeCategory.Snack">Snack</MudSelectItem>
+            </MudSelect>
+            <MudNumericField @bind-Value="@_newServings" Label="Portionen" Min="1" Variant="Variant.Outlined" />
+            <MudNumericField @bind-Value="@_newPrepTime" Label="Zubereitung (Min)" Min="0" Variant="Variant.Outlined" />
+            <MudNumericField @bind-Value="@_newCookTime" Label="Kochzeit (Min)" Min="0" Variant="Variant.Outlined" />
+        </div>
+
+        <MudTextField @bind-Value="@_newSourceUrl" Label="Quelle / Original-URL (optional)" Variant="Variant.Outlined" Class="mb-3" />
+
+        <MudText Typo="Typo.subtitle2" Class="mb-1" Style="font-weight: 600;">Zutaten (eine Zutat pro Zeile, z. B. '500 g Spaghetti'):</MudText>
+        <MudTextField @bind-Value="@_newIngredientsText" Lines="4" Variant="Variant.Outlined" Class="mb-3"
+                      Placeholder="500 g Spaghetti&#10;400 g Hackfleisch&#10;2 Zwiebeln&#10;1 Prise Salz" />
+
+        <MudTextField @bind-Value="@_newInstructions" Label="Kochanleitung / Zubereitungsschritte" Lines="5" Variant="Variant.Outlined" />
+    </DialogContent>
+    <DialogActions>
+        <MudButton OnClick="@(() => _createDialogVisible = false)">Abbrechen</MudButton>
+        <MudButton Color="Color.Success" Variant="Variant.Filled" OnClick="@SaveManualRecipeAsync">Rezept speichern</MudButton>
+    </DialogActions>
+</MudDialog>
+
+@code {
+    private List<RecipeDto> _recipes = [];
+    private bool _isLoading = true;
+    private string _searchTerm = string.Empty;
+    private RecipeCategory? _selectedCategory = null;
+
+    // Detail Dialog
+    private bool _detailDialogVisible = false;
+    private RecipeDto? _selectedRecipe = null;
+
+    // Import Dialog
+    private bool _importDialogVisible = false;
+    private string _importUrl = string.Empty;
+    private string _importHtml = string.Empty;
+    private bool _isImporting = false;
+
+    // Create Dialog
+    private bool _createDialogVisible = false;
+    private string _newTitle = string.Empty;
+    private string _newDescription = string.Empty;
+    private RecipeCategory _newCategory = RecipeCategory.MainDish;
+    private int _newServings = 4;
+    private int _newPrepTime = 15;
+    private int _newCookTime = 30;
+    private string _newSourceUrl = string.Empty;
+    private string _newIngredientsText = string.Empty;
+    private string _newInstructions = string.Empty;
+
+    private DialogOptions _dialogOptions = new() { MaxWidth = MaxWidth.Small, FullWidth = true };
+    private DialogOptions _largeDialogOptions = new() { MaxWidth = MaxWidth.Medium, FullWidth = true };
+
+    protected override async Task OnInitializedAsync()
+    {
+        await LoadRecipesAsync();
+    }
+
+    private async Task LoadRecipesAsync()
+    {
+        _isLoading = true;
+        try
+        {
+            _recipes = await _recipeService.GetAllAsync(_searchTerm, _selectedCategory);
+        }
+        finally
+        {
+            _isLoading = false;
+        }
+    }
+
+    private async Task OnSearchChanged()
+    {
+        await LoadRecipesAsync();
+    }
+
+    private async Task OnCategoryChanged(RecipeCategory? cat)
+    {
+        _selectedCategory = cat;
+        await LoadRecipesAsync();
+    }
+
+    private void OpenDetailDialog(RecipeDto recipe)
+    {
+        _selectedRecipe = recipe;
+        _detailDialogVisible = true;
+    }
+
+    private void OpenImportDialog()
+    {
+        _importUrl = string.Empty;
+        _importHtml = string.Empty;
+        _importDialogVisible = true;
+    }
+
+    private async Task PerformImportAsync()
+    {
+        _isImporting = true;
+        try
+        {
+            CreateRecipeDto imported;
+            if (!string.IsNullOrWhiteSpace(_importUrl))
+            {
+                imported = await _recipeImportService.ImportFromUrlAsync(_importUrl);
+            }
+            else if (!string.IsNullOrWhiteSpace(_importHtml))
+            {
+                imported = _recipeImportService.ImportFromHtml(_importHtml);
+            }
+            else
+            {
+                _snackbar.Add("Bitte geben Sie eine URL oder HTML-Code ein.", Severity.Warning);
+                return;
+            }
+
+            var created = await _recipeService.CreateAsync(imported);
+            _importDialogVisible = false;
+            _snackbar.Add($"Rezept '{created.Title}' erfolgreich mit {created.Ingredients.Count} Zutaten importiert!", Severity.Success);
+            await LoadRecipesAsync();
+        }
+        catch (Exception ex)
+        {
+            _snackbar.Add($"Fehler beim Importieren: {ex.Message}", Severity.Error);
+        }
+        finally
+        {
+            _isImporting = false;
+        }
+    }
+
+    private void OpenCreateDialog()
+    {
+        _newTitle = string.Empty;
+        _newDescription = string.Empty;
+        _newCategory = RecipeCategory.MainDish;
+        _newServings = 4;
+        _newPrepTime = 15;
+        _newCookTime = 30;
+        _newSourceUrl = string.Empty;
+        _newIngredientsText = string.Empty;
+        _newInstructions = string.Empty;
+        _createDialogVisible = true;
+    }
+
+    private async Task SaveManualRecipeAsync()
+    {
+        if (string.IsNullOrWhiteSpace(_newTitle))
+        {
+            _snackbar.Add("Bitte geben Sie einen Rezepttitel an.", Severity.Warning);
+            return;
+        }
+
+        List<RecipeIngredientDto> ingredients = [];
+        var lines = _newIngredientsText.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
+        foreach (var line in lines)
+        {
+            ingredients.Add(RecipeImportService.ParseIngredientLine(line));
+        }
+
+        CreateRecipeDto dto = new(
+            _newTitle.Trim(),
+            _newDescription.Trim(),
+            _newCategory,
+            _newServings,
+            _newPrepTime,
+            _newCookTime,
+            _newInstructions.Trim(),
+            null,
+            string.IsNullOrWhiteSpace(_newSourceUrl) ? null : _newSourceUrl.Trim(),
+            RecipeSourceType.Manual,
+            ingredients
+        );
+
+        await _recipeService.CreateAsync(dto);
+        _createDialogVisible = false;
+        _snackbar.Add("Rezept erfolgreich angelegt!", Severity.Success);
+        await LoadRecipesAsync();
+    }
+
+    private async Task CookRecipeAsync(RecipeDto recipe)
+    {
+        try
+        {
+            var result = await _recipeService.CookRecipeAsync(recipe.Id, recipe.Servings);
+
+            if (result.Warnings.Count > 0)
+            {
+                foreach (var w in result.Warnings)
+                {
+                    _snackbar.Add(w, Severity.Warning);
+                }
+            }
+
+            _snackbar.Add($"Guten Appetit! '{recipe.Title}' gekocht und Zutaten aus der Vorratskammer abgebucht.", Severity.Success);
+            _detailDialogVisible = false;
+            await LoadRecipesAsync();
+        }
+        catch (Exception ex)
+        {
+            _snackbar.Add($"Fehler beim Kochen: {ex.Message}", Severity.Error);
+        }
+    }
+
+    private async Task AddIngredientsToShoppingList(Guid recipeId)
+    {
+        int added = await _recipeService.AddMissingIngredientsToShoppingListAsync(recipeId);
+        if (added > 0)
+        {
+            _snackbar.Add($"{added} fehlende Zutaten wurden auf die Einkaufsliste gesetzt!", Severity.Success);
+        }
+        else
+        {
+            _snackbar.Add("Alle Zutaten sind bereits ausreichend im Vorrat vorhanden!", Severity.Info);
+        }
+    }
+
+    private async Task DeleteRecipeAsync(Guid id)
+    {
+        await _recipeService.DeleteAsync(id);
+        _detailDialogVisible = false;
+        _snackbar.Add("Rezept gelöscht.", Severity.Info);
+        await LoadRecipesAsync();
+    }
+
+    private static string GetCategoryName(RecipeCategory cat) => cat switch
+    {
+        RecipeCategory.MainDish => "Hauptgericht",
+        RecipeCategory.Soup => "Suppe / Eintopf",
+        RecipeCategory.Salad => "Salat",
+        RecipeCategory.Breakfast => "Frühstück",
+        RecipeCategory.Dessert => "Dessert",
+        RecipeCategory.Snack => "Snack",
+        _ => "Allgemein"
+    };
+}

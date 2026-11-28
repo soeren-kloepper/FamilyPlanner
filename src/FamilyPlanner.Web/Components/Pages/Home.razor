@@ -1,0 +1,312 @@
+﻿@page "/"
+@inject IDashboardService _dashboardService
+@inject IShoppingListService _shoppingListService
+@inject ICalendarService _calendarService
+@inject IPantryService _pantryService
+@inject IMealPlanningService _mealPlanningService
+@inject NavigationManager _navigationManager
+@inject ISnackbar _snackbar
+@inject IDialogService _dialogService
+
+<PageTitle>Dashboard - FamilyPlanner</PageTitle>
+
+@if (_isLoading)
+{
+    <div class="d-flex justify-center align-center" style="min-height: 50vh;">
+        <MudProgressCircular Color="Color.Success" Indeterminate="true" Size="Size.Large" />
+    </div>
+}
+else if (_summary is not null)
+{
+    <!-- 1. Filter-Pills wie im Screenshot -->
+    <div class="d-flex align-center justify-center gap-3 mb-4">
+        <MudPaper Elevation="0" Class="d-flex pa-1" Style="background-color: rgba(255,255,255,0.05); border-radius: 24px;">
+            <MudButton Variant="@(_activeTab == 0 ? Variant.Filled : Variant.Text)"
+                       Color="@(_activeTab == 0 ? Color.Success : Color.Default)"
+                       Size="Size.Small"
+                       StartIcon="@Icons.Material.Filled.Person"
+                       Class="px-4"
+                       Style="border-radius: 20px;"
+                       OnClick="@(() => _activeTab = 0)">
+                Meine Übersicht
+            </MudButton>
+            <MudButton Variant="@(_activeTab == 1 ? Variant.Filled : Variant.Text)"
+                       Color="@(_activeTab == 1 ? Color.Success : Color.Default)"
+                       Size="Size.Small"
+                       StartIcon="@Icons.Material.Filled.People"
+                       Class="px-4"
+                       Style="border-radius: 20px;"
+                       OnClick="@(() => _activeTab = 1)">
+                Ganze Familie
+            </MudButton>
+        </MudPaper>
+    </div>
+
+    <!-- 2. Runde Schnellfilter-Icons wie im Screenshot -->
+    <div class="d-flex justify-center gap-2 mb-6 flex-wrap">
+        <MudTooltip Text="Terminkalender">
+            <MudIconButton Icon="@Icons.Material.Filled.CalendarMonth" Variant="Variant.Outlined" Color="Color.Success"
+                           Style="border-radius: 50%; width: 44px; height: 44px;" OnClick="@(() => _navigationManager.NavigateTo("kalender"))" />
+        </MudTooltip>
+        <MudTooltip Text="Einkaufsliste">
+            <MudIconButton Icon="@Icons.Material.Filled.ShoppingCart" Variant="Variant.Outlined" Color="Color.Success"
+                           Style="border-radius: 50%; width: 44px; height: 44px;" OnClick="@(() => _navigationManager.NavigateTo("einkaufsliste"))" />
+        </MudTooltip>
+        <MudTooltip Text="Vorratskammer">
+            <MudIconButton Icon="@Icons.Material.Filled.Kitchen" Variant="Variant.Outlined" Color="Color.Success"
+                           Style="border-radius: 50%; width: 44px; height: 44px;" OnClick="@(() => _navigationManager.NavigateTo("vorrat"))" />
+        </MudTooltip>
+        <MudTooltip Text="Rezepte">
+            <MudIconButton Icon="@Icons.Material.Filled.MenuBook" Variant="Variant.Outlined" Color="Color.Success"
+                           Style="border-radius: 50%; width: 44px; height: 44px;" OnClick="@(() => _navigationManager.NavigateTo("rezepte"))" />
+        </MudTooltip>
+        <MudTooltip Text="Essensplanung">
+            <MudIconButton Icon="@Icons.Material.Filled.RestaurantMenu" Variant="Variant.Outlined" Color="Color.Success"
+                           Style="border-radius: 50%; width: 44px; height: 44px;" OnClick="@(() => _navigationManager.NavigateTo("essensplanung"))" />
+        </MudTooltip>
+        <MudTooltip Text="Stundenplan">
+            <MudIconButton Icon="@Icons.Material.Filled.School" Variant="Variant.Outlined" Color="Color.Success"
+                           Style="border-radius: 50%; width: 44px; height: 44px;" OnClick="@(() => _navigationManager.NavigateTo("stundenplan"))" />
+        </MudTooltip>
+        <MudTooltip Text="Familienprofile">
+            <MudIconButton Icon="@Icons.Material.Filled.People" Variant="Variant.Outlined" Color="Color.Success"
+                           Style="border-radius: 50%; width: 44px; height: 44px;" OnClick="@(() => _navigationManager.NavigateTo("familie"))" />
+        </MudTooltip>
+    </div>
+
+    <!-- 3. Stat Cards wie im Screenshot -->
+    <MudGrid Class="mb-6">
+        <!-- Offene Einkäufe -->
+        <MudItem xs="12" sm="6" md="3">
+            <MudPaper Elevation="0" Class="stat-card" Style="background-color: #242424; border: 1px solid rgba(255,255,255,0.06);">
+                <div class="d-flex justify-space-between align-center">
+                    <span class="stat-card-title">Offene Einkäufe</span>
+                    <MudIcon Icon="@Icons.Material.Filled.CheckCircle" Color="Color.Success" Size="Size.Small" />
+                </div>
+                <div class="stat-card-value" style="color: #4CAF50;">
+                    @_summary.OpenShoppingItemsCount
+                </div>
+                <div class="d-flex gap-1 flex-wrap">
+                    <MudChip T="string" Size="Size.Small" Color="Color.Warning" Variant="Variant.Filled" Style="font-size: 10px;">
+                        @_summary.RecentShoppingItems.Count Artikel
+                    </MudChip>
+                    <MudChip T="string" Size="Size.Small" Color="Color.Default" Variant="Variant.Text" Style="font-size: 10px;">
+                        Zur Liste &rarr;
+                    </MudChip>
+                </div>
+            </MudPaper>
+        </MudItem>
+
+        <!-- Kritische Vorräte -->
+        <MudItem xs="12" sm="6" md="3">
+            <MudPaper Elevation="0" Class="stat-card" Style="background-color: #242424; border: 1px solid rgba(255,255,255,0.06);">
+                <div class="d-flex justify-space-between align-center">
+                    <span class="stat-card-title">Kritische Vorräte</span>
+                    <MudIcon Icon="@Icons.Material.Filled.Warning" Color="Color.Error" Size="Size.Small" />
+                </div>
+                <div class="stat-card-value" style="color: #FF5252;">
+                    @_summary.CriticalPantryItemsCount
+                </div>
+                <MudText Typo="Typo.caption" Color="Color.Secondary">
+                    @(_summary.CriticalPantryItemsCount > 0 ? "Bestand unter Mindestmenge" : "Alle Bestände im Soll")
+                </MudText>
+            </MudPaper>
+        </MudItem>
+
+        <!-- Termine heute -->
+        <MudItem xs="12" sm="6" md="3">
+            <MudPaper Elevation="0" Class="stat-card" Style="background-color: #242424; border: 1px solid rgba(255,255,255,0.06);">
+                <div class="d-flex justify-space-between align-center">
+                    <span class="stat-card-title">Termine heute & Woche</span>
+                    <MudIcon Icon="@Icons.Material.Filled.CalendarMonth" Color="Color.Info" Size="Size.Small" />
+                </div>
+                <div class="stat-card-value" style="color: #42A5F5;">
+                    @_summary.EventsTodayCount <span style="font-size: 14px; font-weight: normal; color: #9e9e9e;">heute</span>
+                </div>
+                <MudText Typo="Typo.caption" Color="Color.Secondary">
+                    @_summary.UpcomingEvents.Count Termine diese Woche
+                </MudText>
+            </MudPaper>
+        </MudItem>
+
+        <!-- Geplante Mahlzeiten -->
+        <MudItem xs="12" sm="6" md="3">
+            <MudPaper Elevation="0" Class="stat-card" Style="background-color: #242424; border: 1px solid rgba(255,255,255,0.06);">
+                <div class="d-flex justify-space-between align-center">
+                    <span class="stat-card-title">Wochen-Essensplan</span>
+                    <MudIcon Icon="@Icons.Material.Filled.Restaurant" Color="Color.Success" Size="Size.Small" />
+                </div>
+                <div class="stat-card-value" style="color: #81C784;">
+                    @_summary.PlannedMealsThisWeekCount <span style="font-size: 14px; font-weight: normal; color: #9e9e9e;">Gerichte</span>
+                </div>
+                <MudProgressLinear Color="Color.Success" Value="@(_summary.PlannedMealsThisWeekCount > 0 ? Math.Min(100, _summary.PlannedMealsThisWeekCount * 20) : 0)" Class="my-1" />
+                <MudText Typo="Typo.caption" Color="Color.Secondary">
+                    @_summary.TotalRecipesCount Rezepte verfügbar
+                </MudText>
+            </MudPaper>
+        </MudItem>
+    </MudGrid>
+
+    <!-- 4. Detailbereiche (Einkaufsliste & Termine Vorschau) -->
+    <MudGrid Class="mb-6">
+        <!-- Offene Einkaufsartikel -->
+        <MudItem xs="12" md="6">
+            <MudPaper Elevation="0" Class="pa-4" Style="background-color: #242424; border: 1px solid rgba(255,255,255,0.06); border-radius: 16px;">
+                <div class="d-flex justify-space-between align-center mb-3">
+                    <div class="d-flex align-center gap-2">
+                        <MudIcon Icon="@Icons.Material.Filled.ShoppingCart" Color="Color.Success" Size="Size.Small" />
+                        <MudText Typo="Typo.subtitle1" Style="font-weight: 600;">Einkaufsliste</MudText>
+                    </div>
+                    <MudButton Size="Size.Small" Variant="Variant.Text" Color="Color.Success" Href="einkaufsliste">
+                        Alle anzeigen
+                    </MudButton>
+                </div>
+
+                @if (_summary.RecentShoppingItems.Count == 0)
+                {
+                    <div class="pa-6 text-center text-secondary">
+                        <MudIcon Icon="@Icons.Material.Filled.CheckCircleOutline" Size="Size.Large" Color="Color.Success" Class="mb-2" />
+                        <MudText Typo="Typo.body2">Alles erledigt! Keine offenen Einkäufe.</MudText>
+                    </div>
+                }
+                else
+                {
+                    <MudList T="ShoppingListItemDto" Dense="true">
+                        @foreach (var item in _summary.RecentShoppingItems)
+                        {
+                            <MudListItem T="ShoppingListItemDto" Class="pa-2 my-1" Style="background: rgba(255,255,255,0.02); border-radius: 10px;">
+                                <div class="d-flex justify-space-between align-center width-100">
+                                    <div class="d-flex align-center gap-3">
+                                        <MudCheckBox T="bool" Value="@item.IsPurchased" Color="Color.Success"
+                                                     ValueChanged="@((bool val) => TogglePurchased(item.Id, val))" />
+                                        <div>
+                                            <MudText Typo="Typo.body2" Style="font-weight: 500;">@item.Name</MudText>
+                                            <MudText Typo="Typo.caption" Color="Color.Secondary">
+                                                @item.Quantity @item.Unit &bull; @item.Category
+                                                @(string.IsNullOrWhiteSpace(item.AssignedFamilyMemberName) ? "" : $" &bull; Für {item.AssignedFamilyMemberName}")
+                                            </MudText>
+                                        </div>
+                                    </div>
+                                    <MudChip T="string" Size="Size.Small" Variant="Variant.Outlined" Color="Color.Default">
+                                        @item.Category
+                                    </MudChip>
+                                </div>
+                            </MudListItem>
+                        }
+                    </MudList>
+                }
+            </MudPaper>
+        </MudItem>
+
+        <!-- Anstehende Termine & Essensplan -->
+        <MudItem xs="12" md="6">
+            <MudPaper Elevation="0" Class="pa-4" Style="background-color: #242424; border: 1px solid rgba(255,255,255,0.06); border-radius: 16px;">
+                <div class="d-flex justify-space-between align-center mb-3">
+                    <div class="d-flex align-center gap-2">
+                        <MudIcon Icon="@Icons.Material.Filled.CalendarMonth" Color="Color.Info" Size="Size.Small" />
+                        <MudText Typo="Typo.subtitle1" Style="font-weight: 600;">Nächste Termine</MudText>
+                    </div>
+                    <MudButton Size="Size.Small" Variant="Variant.Text" Color="Color.Info" Href="kalender">
+                        Zum Kalender
+                    </MudButton>
+                </div>
+
+                @if (_summary.UpcomingEvents.Count == 0)
+                {
+                    <div class="pa-6 text-center text-secondary">
+                        <MudIcon Icon="@Icons.Material.Filled.EventAvailable" Size="Size.Large" Color="Color.Info" Class="mb-2" />
+                        <MudText Typo="Typo.body2">Keine anstehenden Termine in den nächsten 7 Tagen.</MudText>
+                    </div>
+                }
+                else
+                {
+                    <MudList T="CalendarEventDto" Dense="true">
+                        @foreach (var ev in _summary.UpcomingEvents)
+                        {
+                            <MudListItem T="CalendarEventDto" Class="pa-2 my-1" Style="background: rgba(255,255,255,0.02); border-radius: 10px;">
+                                <div class="d-flex justify-space-between align-center width-100">
+                                    <div class="d-flex align-center gap-2">
+                                        <div style="width: 8px; height: 32px; border-radius: 4px; background-color: @(ev.FamilyMemberColorHex ?? "#4CAF50");"></div>
+                                        <div>
+                                            <MudText Typo="Typo.body2" Style="font-weight: 500;">@ev.Title</MudText>
+                                            <MudText Typo="Typo.caption" Color="Color.Secondary">
+                                                @ev.StartTime.ToString("ddd, dd.MM. HH:mm") Uhr
+                                                @(string.IsNullOrWhiteSpace(ev.Location) ? "" : $" &bull; {ev.Location}")
+                                            </MudText>
+                                        </div>
+                                    </div>
+                                    @if (!string.IsNullOrWhiteSpace(ev.FamilyMemberName))
+                                    {
+                                        <MudChip T="string" Size="Size.Small" Variant="Variant.Filled"
+                                                 Style="@($"background-color: {ev.FamilyMemberColorHex ?? "#4CAF50"}20; color: {ev.FamilyMemberColorHex ?? "#4CAF50"};")">
+                                            @ev.FamilyMemberName
+                                        </MudChip>
+                                    }
+                                </div>
+                            </MudListItem>
+                        }
+                    </MudList>
+                }
+            </MudPaper>
+        </MudItem>
+    </MudGrid>
+
+    <!-- 5. Floating Action Button (+) wie im Screenshot -->
+    <div class="floating-action-button">
+        <MudMenu AnchorOrigin="Origin.TopLeft" TransformOrigin="Origin.BottomLeft" Dense="true">
+            <ActivatorContent>
+                <MudFab Color="Color.Success" StartIcon="@Icons.Material.Filled.Add" Size="Size.Large"
+                        Style="box-shadow: 0 4px 15px rgba(76,175,80,0.4);" />
+            </ActivatorContent>
+            <ChildContent>
+                <MudMenuItem Icon="@Icons.Material.Filled.ShoppingCart" OnClick="@(() => _navigationManager.NavigateTo("einkaufsliste"))">
+                    Artikel einkaufen
+                </MudMenuItem>
+                <MudMenuItem Icon="@Icons.Material.Filled.CalendarMonth" OnClick="@(() => _navigationManager.NavigateTo("kalender"))">
+                    Neuer Termin
+                </MudMenuItem>
+                <MudMenuItem Icon="@Icons.Material.Filled.MenuBook" OnClick="@(() => _navigationManager.NavigateTo("rezepte"))">
+                    Rezept anlegen / importieren
+                </MudMenuItem>
+                <MudMenuItem Icon="@Icons.Material.Filled.RestaurantMenu" OnClick="@(() => _navigationManager.NavigateTo("essensplanung"))">
+                    Wochenplan erstellen
+                </MudMenuItem>
+                <MudMenuItem Icon="@Icons.Material.Filled.Kitchen" OnClick="@(() => _navigationManager.NavigateTo("vorrat"))">
+                    Vorrat auffüllen
+                </MudMenuItem>
+            </ChildContent>
+        </MudMenu>
+    </div>
+}
+
+@code {
+    private DashboardSummaryDto? _summary;
+    private bool _isLoading = true;
+    private int _activeTab = 0;
+
+    protected override async Task OnInitializedAsync()
+    {
+        await LoadSummaryAsync();
+    }
+
+    private async Task LoadSummaryAsync()
+    {
+        _isLoading = true;
+        try
+        {
+            _summary = await _dashboardService.GetSummaryAsync();
+        }
+        finally
+        {
+            _isLoading = false;
+        }
+    }
+
+    private async Task TogglePurchased(Guid id, bool isPurchased)
+    {
+        await _shoppingListService.SetPurchasedStatusAsync(id, isPurchased);
+        _snackbar.Add(isPurchased ? "Artikel gekauft und zur Vorratskammer hinzugefügt!" : "Artikel wieder auf Einkaufsliste gesetzt.",
+            isPurchased ? Severity.Success : Severity.Info);
+        await LoadSummaryAsync();
+    }
+}

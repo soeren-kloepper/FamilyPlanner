@@ -1,0 +1,11 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/FamilyPlanner.Application/FamilyPlanner.Application.csproj" />
+    <Project Path="src/FamilyPlanner.Domain/FamilyPlanner.Domain.csproj" />
+    <Project Path="src/FamilyPlanner.Infrastructure/FamilyPlanner.Infrastructure.csproj" />
+    <Project Path="src/FamilyPlanner.Web/FamilyPlanner.Web.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/FamilyPlanner.Tests/FamilyPlanner.Tests.csproj" />
+  </Folder>
+</Solution>

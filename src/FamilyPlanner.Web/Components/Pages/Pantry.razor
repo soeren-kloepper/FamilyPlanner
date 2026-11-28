@@ -1,0 +1,290 @@
+@page "/vorrat"
+@inject IPantryService _pantryService
+@inject ISnackbar _snackbar
+
+<PageTitle>Vorratskammer - FamilyPlanner</PageTitle>
+
+<div class="d-flex justify-space-between align-center mb-4 flex-wrap gap-2">
+    <div>
+        <MudText Typo="Typo.h5" Style="font-weight: 700;">Vorratskammer</MudText>
+        <MudText Typo="Typo.body2" Color="Color.Secondary">
+            Bestände im Blick behalten. Einkäufe werden automatisch hinzugefügt und gekochte Rezepte abgebucht.
+        </MudText>
+    </div>
+    <div class="d-flex gap-2">
+        <MudButton Variant="Variant.Filled" Color="Color.Success" StartIcon="@Icons.Material.Filled.Add"
+                   OnClick="@OpenAddDialog">
+            Artikel einlagern
+        </MudButton>
+    </div>
+</div>
+
+<!-- Filter-Leiste -->
+<MudPaper Elevation="0" Class="pa-3 mb-4 d-flex align-center gap-3 flex-wrap" Style="background-color: #242424; border-radius: 16px;">
+    <MudSelect T="StorageLocation?" Value="@_selectedLocation" Label="Lagerort" Variant="Variant.Outlined"
+               Margin="Margin.Dense" Style="width: 180px;" ValueChanged="@OnFilterChanged">
+        <MudSelectItem T="StorageLocation?" Value="@((StorageLocation?)null)">Alle Lagerorte</MudSelectItem>
+        <MudSelectItem T="StorageLocation?" Value="@((StorageLocation?)StorageLocation.Pantry)">Vorratsschrank</MudSelectItem>
+        <MudSelectItem T="StorageLocation?" Value="@((StorageLocation?)StorageLocation.Fridge)">Kühlschrank</MudSelectItem>
+        <MudSelectItem T="StorageLocation?" Value="@((StorageLocation?)StorageLocation.Freezer)">Gefriertruhe</MudSelectItem>
+        <MudSelectItem T="StorageLocation?" Value="@((StorageLocation?)StorageLocation.SpiceRack)">Gewürzregal</MudSelectItem>
+        <MudSelectItem T="StorageLocation?" Value="@((StorageLocation?)StorageLocation.Cellar)">Keller</MudSelectItem>
+    </MudSelect>
+
+    <MudCheckBox T="bool" Value="@_lowStockOnly" Label="Nur kritische Bestände" Color="Color.Error"
+                 ValueChanged="@OnLowStockToggle" />
+</MudPaper>
+
+@if (_isLoading)
+{
+    <div class="d-flex justify-center pa-8">
+        <MudProgressCircular Color="Color.Success" Indeterminate="true" />
+    </div>
+}
+else if (_items.Count == 0)
+{
+    <MudPaper Elevation="0" Class="pa-12 text-center" Style="background-color: #242424; border-radius: 16px;">
+        <MudIcon Icon="@Icons.Material.Filled.Kitchen" Size="Size.Large" Color="Color.Success" Class="mb-3" />
+        <MudText Typo="Typo.h6">Keine Vorratsartikel gefunden</MudText>
+        <MudText Typo="Typo.body2" Color="Color.Secondary" Class="mb-4">
+            Tragen Sie Vorräte ein oder haken Sie erledigte Artikel auf der Einkaufsliste ab.
+        </MudText>
+        <MudButton Variant="Variant.Filled" Color="Color.Success" StartIcon="@Icons.Material.Filled.Add" OnClick="@OpenAddDialog">
+            Artikel hinzufügen
+        </MudButton>
+    </MudPaper>
+}
+else
+{
+    <MudTable Items="@_items" Elevation="0" Style="background-color: #242424; border: 1px solid rgba(255,255,255,0.06); border-radius: 16px;">
+        <HeaderContent>
+            <MudTh>Artikel</MudTh>
+            <MudTh>Kategorie</MudTh>
+            <MudTh>Lagerort</MudTh>
+            <MudTh>Bestand</MudTh>
+            <MudTh>Mindestmenge</MudTh>
+            <MudTh>MHD</MudTh>
+            <MudTh Style="text-align: right;">Aktionen</MudTh>
+        </HeaderContent>
+        <RowTemplate>
+            <MudTd DataLabel="Artikel">
+                <div class="d-flex align-center gap-2">
+                    @if (context.IsLowStock)
+                    {
+                        <MudTooltip Text="Bestand niedrig!">
+                            <MudIcon Icon="@Icons.Material.Filled.Warning" Color="Color.Error" Size="Size.Small" />
+                        </MudTooltip>
+                    }
+                    <div>
+                        <MudText Typo="Typo.body1" Style="font-weight: 600;">@context.Name</MudText>
+                        @if (!string.IsNullOrWhiteSpace(context.Note))
+                        {
+                            <MudText Typo="Typo.caption" Color="Color.Secondary">@context.Note</MudText>
+                        }
+                    </div>
+                </div>
+            </MudTd>
+            <MudTd DataLabel="Kategorie">
+                <MudChip T="string" Size="Size.Small" Variant="Variant.Outlined" Color="Color.Default">
+                    @context.Category
+                </MudChip>
+            </MudTd>
+            <MudTd DataLabel="Lagerort">
+                @GetLocationName(context.Location)
+            </MudTd>
+            <MudTd DataLabel="Bestand">
+                <div class="d-flex align-center gap-1">
+                    <MudIconButton Icon="@Icons.Material.Filled.Remove" Size="Size.Small" Color="Color.Default"
+                                   OnClick="@(() => AdjustStockAsync(context.Id, -1))" />
+                    <span style="font-weight: 700; min-width: 50px; text-align: center; color: @(context.IsLowStock ? "#ff5252" : "#81c784");">
+                        @context.Quantity @context.Unit
+                    </span>
+                    <MudIconButton Icon="@Icons.Material.Filled.Add" Size="Size.Small" Color="Color.Default"
+                                   OnClick="@(() => AdjustStockAsync(context.Id, 1))" />
+                </div>
+            </MudTd>
+            <MudTd DataLabel="Mindestmenge">
+                @context.MinimumQuantity @context.Unit
+            </MudTd>
+            <MudTd DataLabel="MHD">
+                @if (context.ExpirationDate.HasValue)
+                {
+                    <span style="color: @(context.IsExpired ? "#ff5252" : "inherit");">
+                        @context.ExpirationDate.Value.ToString("dd.MM.yyyy")
+                        @(context.IsExpired ? " (Abgelaufen!)" : "")
+                    </span>
+                }
+                else
+                {
+                    <span style="color: #757575;">-</span>
+                }
+            </MudTd>
+            <MudTd Style="text-align: right;">
+                <MudIconButton Icon="@Icons.Material.Filled.Delete" Size="Size.Small" Color="Color.Default"
+                               OnClick="@(() => DeleteItemAsync(context.Id))" />
+            </MudTd>
+        </RowTemplate>
+    </MudTable>
+}
+
+<!-- Dialog: Artikel einlagern -->
+<MudDialog @bind-Visible="@_dialogVisible" Options="@_dialogOptions">
+    <TitleContent>
+        <MudText Typo="Typo.h6">Artikel in Vorratskammer einlagern</MudText>
+    </TitleContent>
+    <DialogContent>
+        <MudTextField @bind-Value="@_newName" Label="Artikelname" Required="true" Variant="Variant.Outlined" Class="mb-3" />
+
+        <div class="d-flex gap-3 mb-3">
+            <MudNumericField @bind-Value="@_newQuantity" Label="Menge" Min="0" Variant="Variant.Outlined" />
+            <MudSelect T="string" @bind-Value="@_newUnit" Label="Einheit" Variant="Variant.Outlined">
+                <MudSelectItem Value="@("Stk")">Stk</MudSelectItem>
+                <MudSelectItem Value="@("g")">g</MudSelectItem>
+                <MudSelectItem Value="@("kg")">kg</MudSelectItem>
+                <MudSelectItem Value="@("ml")">ml</MudSelectItem>
+                <MudSelectItem Value="@("l")">l</MudSelectItem>
+                <MudSelectItem Value="@("Packung")">Packung</MudSelectItem>
+                <MudSelectItem Value="@("Dose")">Dose</MudSelectItem>
+            </MudSelect>
+            <MudNumericField @bind-Value="@_newMinQuantity" Label="Mindestbestand" Min="0" Variant="Variant.Outlined" />
+        </div>
+
+        <div class="d-flex gap-3 mb-3">
+            <MudSelect T="StorageLocation" @bind-Value="@_newLocation" Label="Lagerort" Variant="Variant.Outlined">
+                <MudSelectItem Value="@StorageLocation.Pantry">Vorratsschrank</MudSelectItem>
+                <MudSelectItem Value="@StorageLocation.Fridge">Kühlschrank</MudSelectItem>
+                <MudSelectItem Value="@StorageLocation.Freezer">Gefriertruhe</MudSelectItem>
+                <MudSelectItem Value="@StorageLocation.SpiceRack">Gewürzregal</MudSelectItem>
+                <MudSelectItem Value="@StorageLocation.Cellar">Keller</MudSelectItem>
+            </MudSelect>
+
+            <MudSelect T="string" @bind-Value="@_newCategory" Label="Kategorie" Variant="Variant.Outlined">
+                <MudSelectItem Value="@("Vorrat")">Vorrat</MudSelectItem>
+                <MudSelectItem Value="@("Nudeln & Getreide")">Nudeln & Getreide</MudSelectItem>
+                <MudSelectItem Value="@("Konserven")">Konserven</MudSelectItem>
+                <MudSelectItem Value="@("Milchprodukte")">Milchprodukte</MudSelectItem>
+                <MudSelectItem Value="@("Fleisch & Fisch")">Fleisch & Fisch</MudSelectItem>
+                <MudSelectItem Value="@("Backzutaten")">Backzutaten</MudSelectItem>
+                <MudSelectItem Value="@("Gemüse & Obst")">Gemüse & Obst</MudSelectItem>
+                <MudSelectItem Value="@("Öle & Essig")">Öle & Essig</MudSelectItem>
+            </MudSelect>
+        </div>
+
+        <MudDatePicker @bind-Date="@_newExpirationDate" Label="Mindesthaltbarkeitsdatum (MHD)" Variant="Variant.Outlined" Class="mb-3" />
+        <MudTextField @bind-Value="@_newNote" Label="Notizen" Variant="Variant.Outlined" />
+    </DialogContent>
+    <DialogActions>
+        <MudButton OnClick="@(() => _dialogVisible = false)">Abbrechen</MudButton>
+        <MudButton Color="Color.Success" Variant="Variant.Filled" OnClick="@SaveDialogAsync">Einlagern</MudButton>
+    </DialogActions>
+</MudDialog>
+
+@code {
+    private List<PantryItemDto> _items = [];
+    private bool _isLoading = true;
+    private StorageLocation? _selectedLocation = null;
+    private bool _lowStockOnly = false;
+
+    // Dialog Felder
+    private bool _dialogVisible = false;
+    private DialogOptions _dialogOptions = new() { MaxWidth = MaxWidth.Small, FullWidth = true };
+    private string _newName = string.Empty;
+    private decimal _newQuantity = 1;
+    private string _newUnit = "Stk";
+    private decimal _newMinQuantity = 1;
+    private StorageLocation _newLocation = StorageLocation.Pantry;
+    private string _newCategory = "Vorrat";
+    private DateTime? _newExpirationDate = null;
+    private string _newNote = string.Empty;
+
+    protected override async Task OnInitializedAsync()
+    {
+        await LoadItemsAsync();
+    }
+
+    private async Task LoadItemsAsync()
+    {
+        _isLoading = true;
+        try
+        {
+            _items = await _pantryService.GetAllAsync(location: _selectedLocation, lowStockOnly: _lowStockOnly ? true : null);
+        }
+        finally
+        {
+            _isLoading = false;
+        }
+    }
+
+    private async Task OnFilterChanged(StorageLocation? loc)
+    {
+        _selectedLocation = loc;
+        await LoadItemsAsync();
+    }
+
+    private async Task OnLowStockToggle(bool val)
+    {
+        _lowStockOnly = val;
+        await LoadItemsAsync();
+    }
+
+    private async Task AdjustStockAsync(Guid id, decimal amount)
+    {
+        await _pantryService.AdjustStockAsync(id, amount);
+        await LoadItemsAsync();
+    }
+
+    private void OpenAddDialog()
+    {
+        _newName = string.Empty;
+        _newQuantity = 1;
+        _newUnit = "Stk";
+        _newMinQuantity = 1;
+        _newLocation = StorageLocation.Pantry;
+        _newCategory = "Vorrat";
+        _newExpirationDate = null;
+        _newNote = string.Empty;
+        _dialogVisible = true;
+    }
+
+    private async Task SaveDialogAsync()
+    {
+        if (string.IsNullOrWhiteSpace(_newName))
+        {
+            _snackbar.Add("Bitte geben Sie einen Artikelnamen an.", Severity.Warning);
+            return;
+        }
+
+        CreatePantryItemDto dto = new(
+            _newName.Trim(),
+            _newQuantity,
+            _newUnit,
+            _newCategory,
+            _newLocation,
+            _newMinQuantity,
+            _newExpirationDate,
+            _newNote.Trim()
+        );
+
+        await _pantryService.CreateAsync(dto);
+        _dialogVisible = false;
+        _snackbar.Add("Artikel erfolgreich eingelagert!", Severity.Success);
+        await LoadItemsAsync();
+    }
+
+    private async Task DeleteItemAsync(Guid id)
+    {
+        await _pantryService.DeleteAsync(id);
+        _snackbar.Add("Artikel aus Vorrat entfernt.", Severity.Info);
+        await LoadItemsAsync();
+    }
+
+    private static string GetLocationName(StorageLocation loc) => loc switch
+    {
+        StorageLocation.Pantry => "Vorratsschrank",
+        StorageLocation.Fridge => "Kühlschrank",
+        StorageLocation.Freezer => "Gefriertruhe",
+        StorageLocation.SpiceRack => "Gewürzregal",
+        StorageLocation.Cellar => "Keller",
+        _ => "Vorrat"
+    };
+}
