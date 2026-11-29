@@ -1,4 +1,6 @@
 using FamilyPlanner.Application.Common.Interfaces;
+using FamilyPlanner.Application.Services;
+using FamilyPlanner.Infrastructure.External.Gemini;
 using FamilyPlanner.Infrastructure.External.GoogleCalendar;
 using FamilyPlanner.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
@@ -23,6 +25,11 @@ public static class DependencyInjection
         // Google Calendar Config & Client
         services.Configure<GoogleCalendarConfig>(configuration.GetSection(GoogleCalendarConfig.SectionName));
         services.AddHttpClient<IGoogleCalendarClient, GoogleCalendarClient>();
+
+        // Google Gemini LLM Config & Recipe Extractor
+        services.Configure<GeminiConfig>(configuration.GetSection(GeminiConfig.SectionName));
+        services.AddHttpClient<GeminiRecipeExtractor>();
+        services.AddScoped<IRecipeExtractor>(provider => provider.GetRequiredService<GeminiRecipeExtractor>());
 
         return services;
     }

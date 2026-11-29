@@ -8,6 +8,8 @@ public static class DependencyInjection
     public static IServiceCollection AddApplication(this IServiceCollection services)
     {
         services.AddHttpClient<IRecipeImportService, RecipeImportService>();
+        services.AddScoped<IRecipeExtractor, JsonLdRecipeExtractor>();
+        services.AddScoped<IRecipeExtractor, HeuristicMetaRecipeExtractor>();
 
         services.AddScoped<IFamilyMemberService, FamilyMemberService>();
         services.AddScoped<ICalendarService, CalendarService>();

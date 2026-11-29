@@ -10,11 +10,20 @@ public sealed class RecipeImportServiceTests
 
     public RecipeImportServiceTests()
     {
-        _importService = new RecipeImportService(new HttpClient(), NullLogger<RecipeImportService>.Instance);
+        List<IRecipeExtractor> extractors =
+        [
+            new HeuristicMetaRecipeExtractor(),
+            new JsonLdRecipeExtractor(NullLogger<JsonLdRecipeExtractor>.Instance)
+        ];
+
+        _importService = new RecipeImportService(
+            new HttpClient(),
+            extractors,
+            NullLogger<RecipeImportService>.Instance);
     }
 
     [Fact]
-    public void ImportFromHtml_WithSchemaOrgJsonLd_ShouldParseAllFieldsAndOriginalUrl()
+    public async Task ImportFromHtmlAsync_WithSchemaOrgJsonLd_ShouldParseAllFieldsAndOriginalUrl()
     {
         // Arrange: Sample Recipe JSON-LD embedded in HTML
         string html = """
@@ -53,7 +62,7 @@ public sealed class RecipeImportServiceTests
         string sourceUrl = "https://kloepper-rezepte.de/linseneintopf";
 
         // Act
-        var result = _importService.ImportFromHtml(html, sourceUrl);
+        var result = await _importService.ImportFromHtmlAsync(html, sourceUrl);
 
         // Assert
         Assert.NotNull(result);
@@ -71,7 +80,7 @@ public sealed class RecipeImportServiceTests
     }
 
     [Fact]
-    public void ImportFromHtml_WithFallbackMetaTags_ShouldExtractBasics()
+    public async Task ImportFromHtmlAsync_WithFallbackMetaTags_ShouldExtractBasics()
     {
         // Arrange
         string html = """
@@ -88,7 +97,7 @@ public sealed class RecipeImportServiceTests
             """;
 
         // Act
-        var result = _importService.ImportFromHtml(html, null);
+        var result = await _importService.ImportFromHtmlAsync(html, null);
 
         // Assert
         Assert.NotNull(result);

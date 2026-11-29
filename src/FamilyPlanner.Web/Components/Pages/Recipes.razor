@@ -331,7 +331,7 @@ else
             }
             else if (!string.IsNullOrWhiteSpace(_importHtml))
             {
-                imported = _recipeImportService.ImportFromHtml(_importHtml);
+                imported = await _recipeImportService.ImportFromHtmlAsync(_importHtml);
             }
             else
             {
@@ -380,7 +380,7 @@ else
         var lines = _newIngredientsText.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
         foreach (var line in lines)
         {
-            ingredients.Add(RecipeImportService.ParseIngredientLine(line));
+            ingredients.Add(JsonLdRecipeExtractor.ParseIngredientLine(line));
         }
 
         CreateRecipeDto dto = new(

@@ -6,5 +6,5 @@ public interface IRecipeImportService
 {
     Task<CreateRecipeDto> ImportFromUrlAsync(string url, CancellationToken cancellationToken = default);
 
-    CreateRecipeDto ImportFromHtml(string html, string? sourceUrl = null);
+    Task<CreateRecipeDto> ImportFromHtmlAsync(string html, string? sourceUrl = null, CancellationToken cancellationToken = default);
 }
