@@ -1,0 +1,1340 @@
+@page "/kalender"
+@using System.Globalization
+@inject ICalendarService _calendarService
+@inject IFamilyMemberService _familyMemberService
+@inject ClientAuthService _authService
+@inject NavigationManager _navigationManager
+@inject ISnackbar _snackbar
+
+<PageTitle>Terminkalender - FamilyPlanner</PageTitle>
+
+<div class="d-flex justify-space-between align-center mb-4 flex-wrap gap-2">
+    <div>
+        <MudText Typo="Typo.h5" Style="font-weight: 700;">Terminkalender</MudText>
+        <MudText Typo="Typo.body2" Color="Color.Secondary">
+            Gemeinsamer Familienkalender mit Google-Sync und persönlichen sowie abonnierten Kalendern.
+        </MudText>
+    </div>
+    <div class="d-flex gap-2 flex-wrap">
+        <MudButton Variant="Variant.Outlined" Color="Color.Default" StartIcon="@Icons.Material.Filled.Settings"
+                   OnClick="@OpenManageCalendarsDialog">
+            Kalender verwalten
+        </MudButton>
+        <MudButton Variant="Variant.Outlined" Color="Color.Success" StartIcon="@Icons.Material.Filled.Sync"
+                   OnClick="@SyncGoogleCalendar" Disabled="@_isSyncing">
+            @(_isSyncing ? "Synchronisiere..." : "Google Kalender Sync")
+        </MudButton>
+        <MudButton Variant="Variant.Filled" Color="Color.Success" StartIcon="@Icons.Material.Filled.Add"
+                   OnClick="@(() => OpenAddDialog(DateTime.Today, new TimeSpan(14, 0, 0)))">
+            Neuer Termin
+        </MudButton>
+    </div>
+</div>
+
+<!-- Ansichts-Umschalter + Zeitraum-Navigation -->
+<div class="d-flex justify-space-between align-center mb-3 flex-wrap gap-3">
+    <MudPaper Elevation="0" Class="d-flex pa-1" Style="border: 1px solid var(--mud-palette-lines-default); border-radius: 24px;">
+        <MudButton Variant="@(_activeView == CalendarViewMode.Agenda ? Variant.Filled : Variant.Text)"
+                   Color="@(_activeView == CalendarViewMode.Agenda ? Color.Success : Color.Default)"
+                   Size="Size.Small" StartIcon="@Icons.Material.Filled.ViewAgenda"
+                   Style="border-radius: 20px;" Class="px-3"
+                   OnClick="@(() => SwitchViewAsync(CalendarViewMode.Agenda))">
+            Terminansicht
+        </MudButton>
+        <MudButton Variant="@(_activeView == CalendarViewMode.Week ? Variant.Filled : Variant.Text)"
+                   Color="@(_activeView == CalendarViewMode.Week ? Color.Success : Color.Default)"
+                   Size="Size.Small" StartIcon="@Icons.Material.Filled.ViewWeek"
+                   Style="border-radius: 20px;" Class="px-3"
+                   OnClick="@(() => SwitchViewAsync(CalendarViewMode.Week))">
+            Wochenkalender
+        </MudButton>
+        <MudButton Variant="@(_activeView == CalendarViewMode.Month ? Variant.Filled : Variant.Text)"
+                   Color="@(_activeView == CalendarViewMode.Month ? Color.Success : Color.Default)"
+                   Size="Size.Small" StartIcon="@Icons.Material.Filled.CalendarViewMonth"
+                   Style="border-radius: 20px;" Class="px-3"
+                   OnClick="@(() => SwitchViewAsync(CalendarViewMode.Month))">
+            Monatskalender
+        </MudButton>
+    </MudPaper>
+
+    @if (_activeView != CalendarViewMode.Agenda)
+    {
+        <div class="d-flex align-center gap-3 flex-wrap">
+            @if (_activeView == CalendarViewMode.Week)
+            {
+                <MudPaper Elevation="0" Class="d-flex pa-1" Style="border: 1px solid var(--mud-palette-lines-default); border-radius: 24px;">
+                    <MudButton Variant="@(!_isSimplifiedWeekView ? Variant.Filled : Variant.Text)"
+                               Color="@(!_isSimplifiedWeekView ? Color.Success : Color.Default)"
+                               Size="Size.Small"
+                               Style="border-radius: 20px;" Class="px-3"
+                               OnClick="@(() => _isSimplifiedWeekView = false)">
+                        Detailliert
+                    </MudButton>
+                    <MudButton Variant="@(_isSimplifiedWeekView ? Variant.Filled : Variant.Text)"
+                               Color="@(_isSimplifiedWeekView ? Color.Success : Color.Default)"
+                               Size="Size.Small"
+                               Style="border-radius: 20px;" Class="px-3"
+                               OnClick="@(() => _isSimplifiedWeekView = true)">
+                        Vereinfacht
+                    </MudButton>
+                </MudPaper>
+            }
+
+            <div class="d-flex align-center gap-2">
+                <MudIconButton Icon="@Icons.Material.Filled.ChevronLeft" Size="Size.Small" Variant="Variant.Outlined"
+                               OnClick="@(() => NavigatePeriod(-1))" />
+                <MudButton Variant="Variant.Outlined" Size="Size.Small" OnClick="@NavigateToday">Heute</MudButton>
+                <MudIconButton Icon="@Icons.Material.Filled.ChevronRight" Size="Size.Small" Variant="Variant.Outlined"
+                               OnClick="@(() => NavigatePeriod(1))" />
+                <MudText Typo="Typo.subtitle1" Style="font-weight: 600; min-width: 170px;" Class="ml-2">
+                    @CurrentPeriodTitle
+                </MudText>
+            </div>
+        </div>
+    }
+</div>
+
+<!-- Filter nach Familienmitglied & verknüpften Google Kalendern -->
+<MudPaper Elevation="0" Class="pa-3 mb-4 d-flex flex-column gap-2" Style="border: 1px solid var(--mud-palette-lines-default); border-radius: 16px;">
+    <div class="d-flex align-center gap-2 flex-wrap">
+        <MudText Typo="Typo.caption" Style="color: var(--mud-palette-text-secondary); font-weight: 600;" Class="mr-2">MITGLIEDER:</MudText>
+        <MudChip T="Guid?" Size="Size.Small" Variant="@(_selectedMemberId == null ? Variant.Filled : Variant.Outlined)"
+                 Color="Color.Success" OnClick="@(() => FilterByMember(null))">
+            Alle Mitglieder
+        </MudChip>
+        @foreach (var member in _familyMembers)
+        {
+            <MudChip T="Guid?" Size="Size.Small" Variant="@(_selectedMemberId == member.Id ? Variant.Filled : Variant.Outlined)"
+                     Style="@($"background-color: {(_selectedMemberId == member.Id ? member.ColorHex : "transparent")}; color: {(_selectedMemberId == member.Id ? "white" : member.ColorHex)}; border-color: {member.ColorHex};")"
+                     OnClick="@(() => FilterByMember(member.Id))">
+                @member.Name
+            </MudChip>
+        }
+    </div>
+
+    @if (_linkedCalendars.Count > 0)
+    {
+        <div class="d-flex align-center gap-2 flex-wrap">
+            <MudText Typo="Typo.caption" Style="color: var(--mud-palette-text-secondary); font-weight: 600;" Class="mr-2">KALENDER:</MudText>
+            @foreach (var cal in _linkedCalendars)
+            {
+                bool isVisible = !_hiddenCalendarIds.Contains(cal.Id);
+                string chipTextColor = isVisible ? GetContrastTextColor(cal.ColorHex) : cal.ColorHex;
+                <MudChip T="Guid" Size="Size.Small" Variant="@(isVisible ? Variant.Filled : Variant.Outlined)"
+                         Style="@($"background-color: {(isVisible ? cal.ColorHex : "transparent")}; color: {chipTextColor}; border-color: {cal.ColorHex}; opacity: {(isVisible ? "1" : "0.55")};")"
+                         OnClick="@(() => ToggleCalendarVisibility(cal.Id))">
+                    @cal.Name
+                </MudChip>
+            }
+        </div>
+    }
+</MudPaper>
+
+@if (_isLoading)
+{
+    <div class="d-flex justify-center pa-8">
+        <MudProgressCircular Color="Color.Success" Indeterminate="true" />
+    </div>
+}
+else if (_activeView == CalendarViewMode.Agenda)
+{
+    <!-- 1. SCHLANKE GOOGLE-STYLE TERMINANSICHT (ohne Vergangenheit) -->
+    var upcomingDays = UpcomingAgendaGroups;
+    @if (upcomingDays.Count == 0)
+    {
+        <MudPaper Elevation="0" Class="pa-12 text-center" Style="border: 1px solid var(--mud-palette-lines-default); border-radius: 16px;">
+            <MudIcon Icon="@Icons.Material.Filled.EventAvailable" Size="Size.Large" Color="Color.Success" Class="mb-3" />
+            <MudText Typo="Typo.h6">Keine anstehenden Termine</MudText>
+            <MudText Typo="Typo.body2" Color="Color.Secondary" Class="mb-4">
+                Legen Sie neue Termine an oder synchronisieren Sie Termine aus Google Kalender.
+            </MudText>
+            <MudButton Variant="Variant.Filled" Color="Color.Success" StartIcon="@Icons.Material.Filled.Add"
+                       OnClick="@(() => OpenAddDialog(DateTime.Today, new TimeSpan(14, 0, 0)))">
+                Termin eintragen
+            </MudButton>
+        </MudPaper>
+    }
+    else
+    {
+        <MudPaper Elevation="0" Class="pa-3" Style="border: 1px solid var(--mud-palette-lines-default); border-radius: 16px;">
+            @foreach (var dayGroup in upcomingDays)
+            {
+                bool isToday = dayGroup.Key == DateTime.Today;
+                <div class="agenda-day-group d-flex align-start gap-3">
+                    <!-- Datumsspalte links -->
+                    <div class="d-flex align-center gap-2 pt-1" style="min-width: 112px; flex-shrink: 0;">
+                        <div style="@(isToday
+                            ? "width: 30px; height: 30px; border-radius: 50%; background-color: #4CAF50; color: white; display: flex; align-items: center; justify-content: center; font-weight: 700; font-size: 14px;"
+                            : "width: 30px; text-align: center; font-weight: 600; font-size: 15px;")">
+                            @dayGroup.Key.Day
+                        </div>
+                        <MudText Typo="Typo.caption" Style="color: var(--mud-palette-text-secondary); font-weight: 600; letter-spacing: 0.4px;">
+                            @dayGroup.Key.ToString("MMM., ddd", _deCulture).ToUpper()
+                        </MudText>
+                    </div>
+
+                    <!-- Schlanke Terminzeilen rechts -->
+                    <div class="flex-grow-1 d-flex flex-column">
+                        @foreach (var ev in dayGroup)
+                        {
+                            string color = GetEventColor(ev);
+                            string timeText = ev.IsAllDay
+                                ? "Ganztägig"
+                                : $"{ev.StartTime:HH:mm} bis {ev.EndTime:HH:mm}";
+
+                            <div class="agenda-event-row" @onclick="@(() => OpenEditDialog(ev))">
+                                <span style="@($"width: 10px; height: 10px; border-radius: 50%; background-color: {color}; flex-shrink: 0;")"></span>
+                                <span style="width: 112px; flex-shrink: 0; font-size: 13px; color: var(--mud-palette-text-secondary);">
+                                    @timeText
+                                </span>
+                                <span style="font-size: 14px; font-weight: 500;">
+                                    @ev.Title
+                                </span>
+                                @if (!string.IsNullOrWhiteSpace(ev.Location))
+                                {
+                                    <span style="font-size: 13px; color: var(--mud-palette-text-secondary);">
+                                        @ev.Location
+                                    </span>
+                                }
+                            </div>
+                        }
+                    </div>
+                </div>
+            }
+        </MudPaper>
+    }
+}
+else if (_activeView == CalendarViewMode.Week)
+{
+    DateTime weekStart = GetWeekStart(_referenceDate);
+    List<DateTime> weekDays = Enumerable.Range(0, 7).Select(i => weekStart.AddDays(i)).ToList();
+
+    @if (_isSimplifiedWeekView)
+    {
+        <!-- 2a. VEREINFACHTER WOCHENKALENDER (Kanban-Board ohne Scrollen) -->
+        <div class="week-kanban-container">
+            @foreach (var day in weekDays)
+            {
+                DateTime colDay = day;
+                bool isToday = colDay == DateTime.Today;
+                var dayEvents = GetEventsForDate(colDay);
+
+                <div @key="@colDay"
+                     class="@($"week-kanban-column {(isToday ? "week-kanban-column-today" : "")}")"
+                     ondragover="event.preventDefault();"
+                     @ondrop="@(() => HandleDropOnDate(colDay, forceAllDay: false))">
+                    <div class="week-kanban-header">
+                        <div class="d-flex align-center gap-2">
+                            <span style="@($"font-size: 12px; font-weight: 700; text-transform: uppercase; color: {(isToday ? "#4CAF50" : "var(--mud-palette-text-secondary)")};")">
+                                @colDay.ToString("ddd", _deCulture)
+                            </span>
+                            <span class="d-inline-flex align-center justify-center"
+                                  style="@(isToday
+                                    ? "width: 26px; height: 26px; border-radius: 50%; background-color: #4CAF50; color: white; font-size: 13px; font-weight: 700;"
+                                    : "font-size: 14px; font-weight: 600;")">
+                                @colDay.Day
+                            </span>
+                        </div>
+                        <MudTooltip Text="Termin hinzufügen">
+                            <MudIconButton Icon="@Icons.Material.Filled.Add" Size="Size.Small" Color="Color.Default"
+                                           OnClick="@(() => OpenAddDialog(colDay, new TimeSpan(14, 0, 0)))" />
+                        </MudTooltip>
+                    </div>
+
+                    <div class="week-kanban-events">
+                        @if (dayEvents.Count == 0)
+                        {
+                            <MudText Typo="Typo.caption" Color="Color.Secondary" Class="text-center pa-2" Style="opacity: 0.65;">
+                                Keine Termine
+                            </MudText>
+                        }
+                        else
+                        {
+                            @foreach (var ev in dayEvents)
+                            {
+                                string color = GetEventColor(ev);
+                                string textColor = GetContrastTextColor(color);
+                                string timeLabel = ev.IsAllDay
+                                    ? "Ganztägig"
+                                    : $"{ev.StartTime:HH:mm} – {ev.EndTime:HH:mm}";
+
+                                <div @key="@ev.Id"
+                                     class="week-kanban-card"
+                                     style="@($"background-color: {color}; color: {textColor};")"
+                                     draggable="true"
+                                     @ondragstart="@(() => StartDrag(ev))"
+                                     @onclick="@(() => OpenEditDialog(ev))"
+                                     title="@($"{timeLabel} • {ev.Title}{(string.IsNullOrWhiteSpace(ev.Location) ? "" : $" ({ev.Location})")}")">
+                                    <div style="font-size: 11px; opacity: 0.9; font-weight: 600;">
+                                        @timeLabel
+                                    </div>
+                                    <div style="font-size: 13px; font-weight: 700; line-height: 1.25; word-break: break-word;">
+                                        @ev.Title
+                                    </div>
+                                    @if (!string.IsNullOrWhiteSpace(ev.Location))
+                                    {
+                                        <div style="font-size: 11px; opacity: 0.85; margin-top: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">
+                                            @ev.Location
+                                        </div>
+                                    }
+                                </div>
+                            }
+                        }
+                    </div>
+                </div>
+            }
+        </div>
+    }
+    else
+    {
+        <!-- 2b. DETAILLIERTER WOCHENKALENDER IM GOOGLE-STIL (Proportionale Höhe, Überlappungs-Spalten, Drag & Drop) -->
+        const int startHour = 6;
+        const int endHour = 23;
+        const double hourHeightPx = 52.0;
+
+        <div class="week-grid-container">
+        <!-- Kopfzeile -->
+        <div class="week-grid-header" style="border-left: none; font-size: 11px; color: var(--mud-palette-text-secondary); display: flex; align-items: flex-end; justify-content: center;">
+            GMT+1
+        </div>
+        @foreach (var day in weekDays)
+        {
+            bool isToday = day == DateTime.Today;
+            <div class="week-grid-header">
+                <div style="@($"font-size: 11px; text-transform: uppercase; color: {(isToday ? "#4CAF50" : "var(--mud-palette-text-secondary)")};")">
+                    @day.ToString("ddd", _deCulture)
+                </div>
+                <div class="mt-1 d-inline-flex align-center justify-center"
+                     style="@(isToday
+                        ? "width: 30px; height: 30px; border-radius: 50%; background-color: #4CAF50; color: white; font-size: 15px; font-weight: 700;"
+                        : "font-size: 17px; font-weight: 500;")">
+                    @day.Day
+                </div>
+            </div>
+        }
+
+        <!-- Ganztägige Termine -->
+        <div class="week-grid-time" style="min-height: 36px; font-weight: 600;">Ganztägig</div>
+        @foreach (var day in weekDays)
+        {
+            var allDayEvents = GetAllDayEventsForDate(day);
+            <div class="week-grid-slot" style="min-height: 36px;"
+                 ondragover="event.preventDefault();"
+                 @ondrop="@(() => HandleDropOnDate(day, forceAllDay: true))">
+                @foreach (var ev in allDayEvents)
+                {
+                    string color = GetEventColor(ev);
+                    string textColor = GetContrastTextColor(color);
+                    <div class="calendar-event-pill mb-1"
+                         style="@($"background-color: {color}; color: {textColor};")"
+                         draggable="true"
+                         @ondragstart="@(() => StartDrag(ev))"
+                         @onclick="@(() => OpenEditDialog(ev))"
+                         title="@($"{ev.Title}{(string.IsNullOrWhiteSpace(ev.Location) ? "" : $" ({ev.Location})")}")">
+                        @ev.Title
+                    </div>
+                }
+            </div>
+        }
+
+        <!-- Zeitachse links (06:00 - 23:00) -->
+        <div>
+            @for (int hour = startHour; hour <= endHour; hour++)
+            {
+                <div class="week-grid-time" style="@($"height: {hourHeightPx.ToString(CultureInfo.InvariantCulture)}px;")">
+                    @($"{hour:00}:00")
+                </div>
+            }
+        </div>
+
+        <!-- 7 Tagesspalten mit absoluten Termin-Blöcken -->
+        @foreach (var day in weekDays)
+        {
+            DateTime colDay = day;
+            bool isToday = colDay == DateTime.Today;
+            var layoutItems = ComputeWeekDayLayout(colDay, startHour, endHour, hourHeightPx);
+
+            <div class="week-day-column">
+                @for (int hour = startHour; hour <= endHour; hour++)
+                {
+                    int currentHour = hour;
+                    <div class="week-hour-drop-slot"
+                         ondragover="event.preventDefault();"
+                         @ondrop="@(() => HandleDropOnWeekSlot(colDay, currentHour))"
+                         @ondblclick="@(() => OpenAddDialog(colDay, new TimeSpan(currentHour, 0, 0)))">
+                    </div>
+                }
+
+                @if (isToday && DateTime.Now.Hour >= startHour && DateTime.Now.Hour <= endHour)
+                {
+                    double nowTopPx = (DateTime.Now.TimeOfDay.TotalHours - startHour) * hourHeightPx;
+                    <div class="week-now-line" style="@($"top: {nowTopPx.ToString("F1", CultureInfo.InvariantCulture)}px;")">
+                        <div class="week-now-dot"></div>
+                    </div>
+                }
+
+                @foreach (var item in layoutItems)
+                {
+                    var ev = item.Event;
+                    string color = GetEventColor(ev);
+                    string textColor = GetContrastTextColor(color);
+                    bool isCompact = item.HeightPx < 36;
+
+                    <div class="week-timed-event"
+                         style="@($"top: {item.TopPx.ToString("F1", CultureInfo.InvariantCulture)}px; height: {item.HeightPx.ToString("F1", CultureInfo.InvariantCulture)}px; left: calc({item.LeftPercent.ToString("F2", CultureInfo.InvariantCulture)}% + 1px); width: calc({item.WidthPercent.ToString("F2", CultureInfo.InvariantCulture)}% - 3px); background-color: {color}; color: {textColor};")"
+                         draggable="true"
+                         @ondragstart="@(() => StartDrag(ev))"
+                         @onclick="@(() => OpenEditDialog(ev))"
+                         @onclick:stopPropagation="true"
+                         title="@($"{ev.StartTime:HH:mm} bis {ev.EndTime:HH:mm} • {ev.Title}{(string.IsNullOrWhiteSpace(ev.Location) ? "" : $" ({ev.Location})")}")">
+                        @if (isCompact)
+                        {
+                            <div style="white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-weight: 600;">
+                                @ev.Title, @ev.StartTime.ToString("HH:mm")
+                            </div>
+                        }
+                        else
+                        {
+                            <div style="font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">
+                                @ev.Title
+                            </div>
+                            <div style="font-size: 10px; opacity: 0.9;">
+                                @($"{ev.StartTime:HH:mm} bis {ev.EndTime:HH:mm}")
+                            </div>
+                            @if (!string.IsNullOrWhiteSpace(ev.Location) && item.HeightPx >= 54)
+                            {
+                                <div style="font-size: 10px; opacity: 0.85; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">
+                                    @ev.Location
+                                </div>
+                            }
+                        }
+                    </div>
+                }
+            </div>
+        }
+        </div>
+    }
+}
+else
+{
+    <!-- 3. MONATSKALENDER (Drag & Drop auf Tage) -->
+    List<DateTime> monthDays = GetMonthGridDays(_referenceDate);
+    string[] weekdayNames = ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"];
+
+    <div class="month-grid-container">
+        @foreach (string wd in weekdayNames)
+        {
+            <div class="month-grid-weekday">@wd</div>
+        }
+
+        @foreach (var day in monthDays)
+        {
+            DateTime cellDay = day;
+            bool isCurrentMonth = cellDay.Month == _referenceDate.Month;
+            bool isToday = cellDay == DateTime.Today;
+            var dayEvents = GetEventsForDate(cellDay);
+
+            <div class="month-grid-day"
+                 style="@(isCurrentMonth ? "" : "opacity: 0.45;")"
+                 ondragover="event.preventDefault();"
+                 @ondrop="@(() => HandleDropOnDate(cellDay, forceAllDay: false))"
+                 @ondblclick="@(() => OpenAddDialog(cellDay, new TimeSpan(14, 0, 0)))">
+                <div class="d-flex justify-space-between align-center mb-1">
+                    <span style="@(isToday
+                        ? "width: 24px; height: 24px; border-radius: 50%; background-color: #4CAF50; color: white; display: inline-flex; align-items: center; justify-content: center; font-size: 12px; font-weight: 700;"
+                        : "font-size: 12px; font-weight: 600;")">
+                        @cellDay.Day
+                    </span>
+                </div>
+
+                @foreach (var ev in dayEvents)
+                {
+                    string color = GetEventColor(ev);
+                    string textColor = GetContrastTextColor(color);
+                    <div class="calendar-event-pill"
+                         style="@($"background-color: {color}; color: {textColor};")"
+                         draggable="true"
+                         @ondragstart="@(() => StartDrag(ev))"
+                         @onclick="@(() => OpenEditDialog(ev))"
+                         @onclick:stopPropagation="true"
+                         title="@($"{(ev.IsAllDay ? "Ganztägig" : ev.StartTime.ToString("HH:mm"))} {ev.Title}{(string.IsNullOrWhiteSpace(ev.Location) ? "" : $" • {ev.Location}")}")">
+                        @if (!ev.IsAllDay)
+                        {
+                            <span style="margin-right: 4px; font-weight: 600;">@ev.StartTime.ToString("HH:mm")</span>
+                        }
+                        @ev.Title
+                    </div>
+                }
+            </div>
+        }
+    </div>
+}
+
+<!-- Dialog: Termin anlegen / bearbeiten -->
+<MudDialog @bind-Visible="@_dialogVisible" Options="@_dialogOptions">
+    <TitleContent>
+        <MudText Typo="Typo.h6">@(_editingEventId is null ? "Neuen Termin anlegen" : "Termin bearbeiten")</MudText>
+    </TitleContent>
+    <DialogContent>
+        <MudTextField @bind-Value="@_newTitle" Label="Titel des Termins" Required="true" Variant="Variant.Outlined" Class="mb-3" />
+        <MudTextField @bind-Value="@_newLocation" Label="Ort (optional)" Variant="Variant.Outlined" Class="mb-3" />
+        <MudTextField @bind-Value="@_newDescription" Label="Beschreibung / Notizen" Lines="2" Variant="Variant.Outlined" Class="mb-3" />
+        @if (ExtractRecipePath(_newDescription) is { } recipePath)
+        {
+            <MudButton Href="@recipePath" Variant="Variant.Outlined" Color="Color.Success" Size="Size.Small"
+                       StartIcon="@Icons.Material.Filled.MenuBook" Class="mb-3">
+                Zum Rezept öffnen
+            </MudButton>
+        }
+
+        <div class="d-flex gap-3 mb-3 flex-wrap">
+            <MudDatePicker Label="Datum" @bind-Date="@_newDate" Variant="Variant.Outlined" />
+            <MudTimePicker Label="Startzeit" @bind-Time="@_newStartTime" Variant="Variant.Outlined" Disabled="@_newIsAllDay" />
+            <MudTimePicker Label="Endzeit" @bind-Time="@_newEndTime" Variant="Variant.Outlined" Disabled="@_newIsAllDay" />
+        </div>
+
+        <MudCheckBox T="bool" @bind-Value="@_newIsAllDay" Label="Ganztägiger Termin" Color="Color.Success" Class="mb-3" />
+
+        <MudSelect T="Guid?" Label="Familienmitglied zuordnen" @bind-Value="@_newMemberId" Variant="Variant.Outlined" Class="mb-3">
+            <MudSelectItem T="Guid?" Value="@((Guid?)null)">Keine Zuordnung (Alle)</MudSelectItem>
+            @foreach (var member in _familyMembers)
+            {
+                <MudSelectItem T="Guid?" Value="@((Guid?)member.Id)">@member.Name (@member.Role)</MudSelectItem>
+            }
+        </MudSelect>
+
+        @if (_linkedCalendars.Any(c => !c.IsReadOnly))
+        {
+            <MudSelect T="Guid?" Label="Google Kalender (2-Wege-Sync)" @bind-Value="@_newLinkedCalendarId" Variant="Variant.Outlined">
+                <MudSelectItem T="Guid?" Value="@((Guid?)null)">Automatisch (Persönlicher Kalender des Mitglieds)</MudSelectItem>
+                @foreach (var cal in _linkedCalendars.Where(c => !c.IsReadOnly))
+                {
+                    <MudSelectItem T="Guid?" Value="@((Guid?)cal.Id)">@cal.Name</MudSelectItem>
+                }
+            </MudSelect>
+        }
+    </DialogContent>
+    <DialogActions>
+        @if (_editingEventId is not null)
+        {
+            <MudButton Color="Color.Error" Variant="Variant.Text" StartIcon="@Icons.Material.Filled.Delete"
+                       OnClick="@(() => _deleteConfirmVisible = true)">
+                Löschen
+            </MudButton>
+            <MudSpacer />
+        }
+        <MudButton OnClick="@(() => _dialogVisible = false)">Abbrechen</MudButton>
+        <MudButton Color="Color.Success" Variant="Variant.Filled" OnClick="@SaveEventAsync">Speichern</MudButton>
+    </DialogActions>
+</MudDialog>
+
+<!-- Dialog: Drag & Drop Verschieben bestätigen -->
+<MudDialog @bind-Visible="@_confirmMoveVisible" Options="@_smallDialogOptions">
+    <TitleContent>
+        <MudText Typo="Typo.h6">Termin verschieben?</MudText>
+    </TitleContent>
+    <DialogContent>
+        @if (_pendingMove is not null)
+        {
+            <MudText Typo="Typo.body1">
+                Möchten Sie den Termin <strong>@_pendingMove.Event.Title</strong> verschieben?
+            </MudText>
+            <div class="mt-3 pa-3" style="background-color: var(--mud-palette-background); border-radius: 10px; border: 1px solid var(--mud-palette-lines-default);">
+                <MudText Typo="Typo.caption" Color="Color.Secondary" Class="d-block">
+                    Alt: @FormatEventRange(_pendingMove.Event.StartTime, _pendingMove.Event.EndTime, _pendingMove.Event.IsAllDay)
+                </MudText>
+                <MudText Typo="Typo.body2" Color="Color.Success" Style="font-weight: 600;">
+                    Neu: @FormatEventRange(_pendingMove.NewStart, _pendingMove.NewEnd, _pendingMove.NewIsAllDay)
+                </MudText>
+            </div>
+        }
+    </DialogContent>
+    <DialogActions>
+        <MudButton OnClick="@CancelMove">Abbrechen</MudButton>
+        <MudButton Color="Color.Success" Variant="Variant.Filled" OnClick="@ConfirmMoveAsync">Verschieben bestätigen</MudButton>
+    </DialogActions>
+</MudDialog>
+
+<!-- Dialog: Termin löschen bestätigen -->
+<MudDialog @bind-Visible="@_deleteConfirmVisible" Options="@_smallDialogOptions">
+    <TitleContent>
+        <MudText Typo="Typo.h6">Termin löschen?</MudText>
+    </TitleContent>
+    <DialogContent>
+        <MudText Typo="Typo.body1">
+            Möchten Sie den Termin <strong>@_newTitle</strong> wirklich löschen?
+        </MudText>
+    </DialogContent>
+    <DialogActions>
+        <MudButton OnClick="@(() => _deleteConfirmVisible = false)">Abbrechen</MudButton>
+        <MudButton Color="Color.Error" Variant="Variant.Filled" OnClick="@ConfirmDeleteEventAsync">Löschen</MudButton>
+    </DialogActions>
+</MudDialog>
+
+<!-- Dialog: Google Kalender verwalten (Persönliche & Gemeinsame Kalender) -->
+<MudDialog @bind-Visible="@_manageCalendarsVisible" Options="@_manageDialogOptions">
+    <TitleContent>
+        <MudText Typo="Typo.h6">Google Kalender verwalten</MudText>
+    </TitleContent>
+    <DialogContent>
+        <div class="d-flex justify-space-between align-center mb-3 flex-wrap gap-2">
+            <MudText Typo="Typo.body2" Color="Color.Secondary">
+                Wählen Sie persönliche, gemeinsame Familienkalender oder abonnierte Kalender (z. B. Abfallkalender, BVB Spiele) aus Ihrem Google-Konto aus:
+            </MudText>
+            <MudButton Size="Size.Small" Variant="Variant.Outlined" Color="Color.Success"
+                       StartIcon="@Icons.Custom.Brands.Google" OnClick="@ConnectGoogleAccountAsync">
+                Google Konto verbinden
+            </MudButton>
+        </div>
+
+        @if (_isLoadingGoogleCalendars)
+        {
+            <div class="d-flex justify-center pa-6">
+                <MudProgressCircular Color="Color.Success" Indeterminate="true" />
+            </div>
+        }
+        else if (_availableGoogleCalendars.Count == 0)
+        {
+            <MudAlert Severity="Severity.Info" Variant="Variant.Outlined">
+                Noch kein Google-Konto für die Kalendersynchronisation verknüpft. Klicken Sie oben auf <strong>Google Konto verbinden</strong>.
+            </MudAlert>
+        }
+        else
+        {
+            <div class="d-flex flex-column gap-2">
+                @foreach (var gcal in _availableGoogleCalendars)
+                {
+                    var linked = _linkedCalendars.FirstOrDefault(c => c.GoogleCalendarId == gcal.GoogleCalendarId || (gcal.IsPrimary && c.GoogleCalendarId == "primary"));
+                    <div class="d-flex justify-space-between align-center pa-3"
+                         style="background-color: var(--mud-palette-background); border-radius: 12px; border: 1px solid var(--mud-palette-lines-default);">
+                        <div class="d-flex align-center gap-3">
+                            <div style="width: 12px; height: 28px; border-radius: 4px; background-color: @gcal.ColorHex;"></div>
+                            <div>
+                                <MudText Typo="Typo.body2" Style="font-weight: 600;">@gcal.Name</MudText>
+                                <MudText Typo="Typo.caption" Color="Color.Secondary">
+                                    @(gcal.IsReadOnly ? "Nur Lesen (z. B. Abo-Kalender)" : "2-Wege-Sync (Lesen & Schreiben)")
+                                </MudText>
+                            </div>
+                        </div>
+                        @if (linked is not null)
+                        {
+                            <MudButton Size="Size.Small" Color="Color.Error" Variant="Variant.Outlined"
+                                       OnClick="@(() => UnlinkCalendarAsync(linked.Id))">
+                                Entfernen
+                            </MudButton>
+                        }
+                        else
+                        {
+                            <MudButton Size="Size.Small" Color="Color.Success" Variant="Variant.Filled"
+                                       OnClick="@(() => LinkCalendarAsync(gcal))">
+                                Einbinden
+                            </MudButton>
+                        }
+                    </div>
+                }
+            </div>
+        }
+    </DialogContent>
+    <DialogActions>
+        <MudButton OnClick="@(() => _manageCalendarsVisible = false)">Schließen</MudButton>
+    </DialogActions>
+</MudDialog>
+
+@code {
+    private enum CalendarViewMode
+    {
+        Agenda,
+        Week,
+        Month
+    }
+
+    private sealed record PendingEventMove(
+        CalendarEventDto Event,
+        DateTime NewStart,
+        DateTime NewEnd,
+        bool NewIsAllDay
+    );
+
+    [SupplyParameterFromQuery(Name = "googleConnected")]
+    private string? GoogleConnectedParam { get; set; }
+
+    [SupplyParameterFromQuery(Name = "googleError")]
+    private string? GoogleErrorParam { get; set; }
+
+    [SupplyParameterFromQuery(Name = "view")]
+    private string? ViewParam { get; set; }
+
+    [SupplyParameterFromQuery(Name = "simplified")]
+    private bool? SimplifiedParam { get; set; }
+
+    private static readonly CultureInfo _deCulture = new("de-DE");
+
+    private CalendarViewMode _activeView = CalendarViewMode.Agenda;
+    private bool _isSimplifiedWeekView = false;
+    private DateTime _referenceDate = DateTime.Today;
+
+    private List<CalendarEventDto> _events = [];
+    private List<FamilyMemberDto> _familyMembers = [];
+    private List<LinkedCalendarDto> _linkedCalendars = [];
+    private List<GoogleCalendarListItemDto> _availableGoogleCalendars = [];
+    private HashSet<Guid> _hiddenCalendarIds = [];
+    private HashSet<string> _syncedMonthKeys = [];
+    private Guid? _selectedMemberId = null;
+    private bool _isLoading = true;
+    private bool _isSyncing = false;
+    private bool _manageCalendarsVisible = false;
+    private bool _isLoadingGoogleCalendars = false;
+    private DialogOptions _manageDialogOptions = new() { MaxWidth = MaxWidth.Medium, FullWidth = true };
+
+    // Drag & Drop Zustand
+    private CalendarEventDto? _draggedEvent;
+    private PendingEventMove? _pendingMove;
+    private bool _confirmMoveVisible = false;
+
+    // Dialog Felder (Anlegen / Bearbeiten / Löschen)
+    private bool _dialogVisible = false;
+    private bool _deleteConfirmVisible = false;
+    private DialogOptions _dialogOptions = new() { MaxWidth = MaxWidth.Small, FullWidth = true };
+    private DialogOptions _smallDialogOptions = new() { MaxWidth = MaxWidth.ExtraSmall, FullWidth = true };
+    private Guid? _editingEventId = null;
+    private string _newTitle = string.Empty;
+    private string _newLocation = string.Empty;
+    private string _newDescription = string.Empty;
+    private DateTime? _newDate = DateTime.Today;
+    private TimeSpan? _newStartTime = new TimeSpan(14, 0, 0);
+    private TimeSpan? _newEndTime = new TimeSpan(15, 0, 0);
+    private bool _newIsAllDay = false;
+    private Guid? _newMemberId = null;
+    private Guid? _newLinkedCalendarId = null;
+
+    private List<CalendarEventDto> VisibleEvents => _events
+        .Where(e => !e.LinkedCalendarId.HasValue || !_hiddenCalendarIds.Contains(e.LinkedCalendarId.Value))
+        .ToList();
+
+    private List<IGrouping<DateTime, CalendarEventDto>> UpcomingAgendaGroups => VisibleEvents
+        .Where(e => e.EndTime.Date >= DateTime.Today)
+        .OrderBy(e => e.StartTime)
+        .GroupBy(e => e.StartTime.Date < DateTime.Today ? DateTime.Today : e.StartTime.Date)
+        .OrderBy(g => g.Key)
+        .ToList();
+
+    private string CurrentPeriodTitle
+    {
+        get
+        {
+            if (_activeView == CalendarViewMode.Week)
+            {
+                DateTime start = GetWeekStart(_referenceDate);
+                DateTime end = start.AddDays(6);
+                int kw = _deCulture.Calendar.GetWeekOfYear(start, CalendarWeekRule.FirstFourDayWeek, DayOfWeek.Monday);
+                return $"KW {kw} · {start:dd.MM.} – {end:dd.MM.yyyy}";
+            }
+
+            return _referenceDate.ToString("MMMM yyyy", _deCulture);
+        }
+    }
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (string.Equals(ViewParam, "week", StringComparison.OrdinalIgnoreCase))
+        {
+            _activeView = CalendarViewMode.Week;
+        }
+
+        if (SimplifiedParam == true)
+        {
+            _isSimplifiedWeekView = true;
+        }
+
+        if (GoogleConnectedParam == "1")
+        {
+            _snackbar.Add("Google Konto erfolgreich für Kalender-Sync verknüpft!", Severity.Success);
+        }
+        else if (GoogleErrorParam == "not_configured")
+        {
+            _snackbar.Add("Google OAuth ist noch nicht in appsettings.Development.json konfiguriert.", Severity.Warning);
+        }
+
+        _familyMembers = await _familyMemberService.GetAllAsync();
+        _linkedCalendars = await _calendarService.GetLinkedCalendarsAsync();
+        await LoadEventsAsync();
+        await EnsureVisiblePeriodSyncedAsync();
+    }
+
+    private async Task LoadEventsAsync()
+    {
+        _isLoading = true;
+        try
+        {
+            _events = await _calendarService.GetEventsAsync(familyMemberId: _selectedMemberId);
+        }
+        finally
+        {
+            _isLoading = false;
+        }
+    }
+
+    private async Task FilterByMember(Guid? memberId)
+    {
+        _selectedMemberId = memberId;
+        await LoadEventsAsync();
+    }
+
+    private async Task SwitchViewAsync(CalendarViewMode view)
+    {
+        _activeView = view;
+        await EnsureVisiblePeriodSyncedAsync();
+    }
+
+    private async Task NavigatePeriod(int delta)
+    {
+        _referenceDate = _activeView == CalendarViewMode.Week
+            ? _referenceDate.AddDays(delta * 7)
+            : _referenceDate.AddMonths(delta);
+
+        await EnsureVisiblePeriodSyncedAsync();
+    }
+
+    private async Task NavigateToday()
+    {
+        _referenceDate = DateTime.Today;
+        await EnsureVisiblePeriodSyncedAsync();
+    }
+
+    private async Task EnsureVisiblePeriodSyncedAsync()
+    {
+        if (_linkedCalendars.Count == 0 || _isSyncing)
+        {
+            return;
+        }
+
+        string monthKey = _referenceDate.ToString("yyyy-MM");
+        if (_syncedMonthKeys.Contains(monthKey))
+        {
+            return;
+        }
+
+        DateTime monthStart = new(_referenceDate.Year, _referenceDate.Month, 1);
+        DateTime monthEnd = monthStart.AddMonths(1).AddDays(-1);
+
+        _isSyncing = true;
+        StateHasChanged();
+        try
+        {
+            await _calendarService.SyncWithGoogleCalendarAsync(
+                _selectedMemberId,
+                from: monthStart.AddDays(-7),
+                to: monthEnd.AddDays(7));
+
+            _syncedMonthKeys.Add(monthKey);
+            _events = await _calendarService.GetEventsAsync(familyMemberId: _selectedMemberId);
+        }
+        catch
+        {
+            // Hintergrund-Live-Sync still ignorieren, falls z. B. noch kein Google-Token aktiv ist
+        }
+        finally
+        {
+            _isSyncing = false;
+        }
+    }
+
+    private void OpenAddDialog(DateTime date, TimeSpan startTime)
+    {
+        _editingEventId = null;
+        _newTitle = string.Empty;
+        _newLocation = string.Empty;
+        _newDescription = string.Empty;
+        _newDate = date.Date;
+        _newStartTime = startTime;
+        _newEndTime = startTime.Add(TimeSpan.FromHours(1));
+        _newIsAllDay = false;
+        _newMemberId = _selectedMemberId;
+        _newLinkedCalendarId = null;
+        _dialogVisible = true;
+    }
+
+    private void OpenEditDialog(CalendarEventDto ev)
+    {
+        _editingEventId = ev.Id;
+        _newTitle = ev.Title;
+        _newLocation = ev.Location;
+        _newDescription = ev.Description;
+        _newDate = ev.StartTime.Date;
+        _newStartTime = ev.StartTime.TimeOfDay;
+        _newEndTime = ev.EndTime.TimeOfDay;
+        _newIsAllDay = ev.IsAllDay;
+        _newMemberId = ev.FamilyMemberId;
+        _newLinkedCalendarId = ev.LinkedCalendarId;
+        _dialogVisible = true;
+    }
+
+    private void ToggleCalendarVisibility(Guid calendarId)
+    {
+        if (!_hiddenCalendarIds.Add(calendarId))
+        {
+            _hiddenCalendarIds.Remove(calendarId);
+        }
+    }
+
+    private async Task ConnectGoogleAccountAsync()
+    {
+        string? token = await _authService.GetValidAccessTokenAsync();
+        if (string.IsNullOrWhiteSpace(token))
+        {
+            _navigationManager.NavigateTo("/anmelden");
+            return;
+        }
+
+        _navigationManager.NavigateTo($"/auth/google-connect?access_token={Uri.EscapeDataString(token)}", forceLoad: true);
+    }
+
+    private async Task OpenManageCalendarsDialog()
+    {
+        _manageCalendarsVisible = true;
+        _isLoadingGoogleCalendars = true;
+        try
+        {
+            _linkedCalendars = await _calendarService.GetLinkedCalendarsAsync();
+            _availableGoogleCalendars = await _calendarService.GetAvailableGoogleCalendarsAsync();
+        }
+        finally
+        {
+            _isLoadingGoogleCalendars = false;
+        }
+    }
+
+    private async Task LinkCalendarAsync(GoogleCalendarListItemDto gcal)
+    {
+        LinkGoogleCalendarDto dto = new(
+            gcal.IsPrimary ? "primary" : gcal.GoogleCalendarId,
+            gcal.Name,
+            gcal.ColorHex,
+            IsShared: !gcal.IsPrimary,
+            IsReadOnly: gcal.IsReadOnly,
+            FamilyMemberId: null);
+
+        await _calendarService.LinkGoogleCalendarAsync(dto);
+        _linkedCalendars = await _calendarService.GetLinkedCalendarsAsync();
+        _snackbar.Add($"Kalender '{gcal.Name}' eingebunden!", Severity.Success);
+    }
+
+    private async Task UnlinkCalendarAsync(Guid linkedCalendarId)
+    {
+        await _calendarService.UnlinkGoogleCalendarAsync(linkedCalendarId);
+        _linkedCalendars = await _calendarService.GetLinkedCalendarsAsync();
+        await LoadEventsAsync();
+        _snackbar.Add("Kalender entfernt.", Severity.Info);
+    }
+
+    private async Task SaveEventAsync()
+    {
+        if (string.IsNullOrWhiteSpace(_newTitle))
+        {
+            _snackbar.Add("Bitte geben Sie einen Titel ein.", Severity.Warning);
+            return;
+        }
+
+        DateTime date = _newDate ?? DateTime.Today;
+        DateTime start = _newIsAllDay ? date : date.Add(_newStartTime ?? TimeSpan.Zero);
+        DateTime end = _newIsAllDay ? date.AddDays(1).AddTicks(-1) : date.Add(_newEndTime ?? TimeSpan.FromHours(1));
+        if (end <= start)
+        {
+            end = start.AddHours(1);
+        }
+
+        if (_editingEventId is null)
+        {
+            CreateCalendarEventDto dto = new(
+                _newTitle.Trim(),
+                _newDescription.Trim(),
+                _newLocation.Trim(),
+                start,
+                end,
+                _newIsAllDay,
+                _newMemberId,
+                _newLinkedCalendarId);
+
+            await _calendarService.CreateAsync(dto);
+            _snackbar.Add("Termin erfolgreich angelegt!", Severity.Success);
+        }
+        else
+        {
+            UpdateCalendarEventDto dto = new(
+                _newTitle.Trim(),
+                _newDescription.Trim(),
+                _newLocation.Trim(),
+                start,
+                end,
+                _newIsAllDay,
+                _newMemberId,
+                _newLinkedCalendarId);
+
+            await _calendarService.UpdateAsync(_editingEventId.Value, dto);
+            _snackbar.Add("Termin aktualisiert!", Severity.Success);
+        }
+
+        _dialogVisible = false;
+        await LoadEventsAsync();
+    }
+
+    private async Task ConfirmDeleteEventAsync()
+    {
+        if (_editingEventId is null)
+        {
+            return;
+        }
+
+        await _calendarService.DeleteAsync(_editingEventId.Value);
+        _deleteConfirmVisible = false;
+        _dialogVisible = false;
+        _snackbar.Add("Termin gelöscht.", Severity.Info);
+        await LoadEventsAsync();
+    }
+
+    private async Task SyncGoogleCalendar()
+    {
+        _isSyncing = true;
+        try
+        {
+            DateTime from = _activeView == CalendarViewMode.Agenda
+                ? DateTime.Today
+                : new DateTime(_referenceDate.Year, _referenceDate.Month, 1).AddDays(-7);
+
+            DateTime to = _activeView == CalendarViewMode.Agenda
+                ? DateTime.Today.AddDays(90)
+                : new DateTime(_referenceDate.Year, _referenceDate.Month, 1).AddMonths(1).AddDays(7);
+
+            int synced = await _calendarService.SyncWithGoogleCalendarAsync(_selectedMemberId, from, to);
+            _syncedMonthKeys.Add(_referenceDate.ToString("yyyy-MM"));
+            _snackbar.Add($"{synced} Termine mit Google Kalender synchronisiert!", Severity.Success);
+            await LoadEventsAsync();
+        }
+        catch (Exception ex)
+        {
+            _snackbar.Add($"Fehler bei der Google Kalender Synchronisation: {ex.Message}", Severity.Error);
+        }
+        finally
+        {
+            _isSyncing = false;
+        }
+    }
+
+    #region Drag & Drop mit Pflicht-Bestätigung
+    private void StartDrag(CalendarEventDto ev)
+    {
+        _draggedEvent = ev;
+    }
+
+    private void HandleDropOnWeekSlot(DateTime targetDay, int targetHour)
+    {
+        if (_draggedEvent is null)
+        {
+            return;
+        }
+
+        TimeSpan duration = _draggedEvent.IsAllDay
+            ? TimeSpan.FromHours(1)
+            : (_draggedEvent.EndTime - _draggedEvent.StartTime);
+
+        if (duration <= TimeSpan.Zero)
+        {
+            duration = TimeSpan.FromHours(1);
+        }
+
+        DateTime newStart = targetDay.Date.AddHours(targetHour);
+        DateTime newEnd = newStart.Add(duration);
+
+        if (newStart == _draggedEvent.StartTime && !_draggedEvent.IsAllDay)
+        {
+            _draggedEvent = null;
+            return;
+        }
+
+        _pendingMove = new PendingEventMove(_draggedEvent, newStart, newEnd, NewIsAllDay: false);
+        _draggedEvent = null;
+        _confirmMoveVisible = true;
+    }
+
+    private void HandleDropOnDate(DateTime targetDay, bool forceAllDay)
+    {
+        if (_draggedEvent is null)
+        {
+            return;
+        }
+
+        bool newIsAllDay = forceAllDay || _draggedEvent.IsAllDay;
+        DateTime newStart;
+        DateTime newEnd;
+
+        if (newIsAllDay)
+        {
+            newStart = targetDay.Date;
+            newEnd = targetDay.Date.AddDays(1).AddTicks(-1);
+        }
+        else
+        {
+            TimeSpan duration = _draggedEvent.EndTime - _draggedEvent.StartTime;
+            if (duration <= TimeSpan.Zero)
+            {
+                duration = TimeSpan.FromHours(1);
+            }
+
+            newStart = targetDay.Date.Add(_draggedEvent.StartTime.TimeOfDay);
+            newEnd = newStart.Add(duration);
+        }
+
+        if (newStart == _draggedEvent.StartTime && newIsAllDay == _draggedEvent.IsAllDay)
+        {
+            _draggedEvent = null;
+            return;
+        }
+
+        _pendingMove = new PendingEventMove(_draggedEvent, newStart, newEnd, newIsAllDay);
+        _draggedEvent = null;
+        _confirmMoveVisible = true;
+    }
+
+    private void CancelMove()
+    {
+        _pendingMove = null;
+        _confirmMoveVisible = false;
+    }
+
+    private async Task ConfirmMoveAsync()
+    {
+        if (_pendingMove is null)
+        {
+            return;
+        }
+
+        var move = _pendingMove;
+        UpdateCalendarEventDto dto = new(
+            move.Event.Title,
+            move.Event.Description,
+            move.Event.Location,
+            move.NewStart,
+            move.NewEnd,
+            move.NewIsAllDay,
+            move.Event.FamilyMemberId,
+            move.Event.LinkedCalendarId);
+
+        await _calendarService.UpdateAsync(move.Event.Id, dto);
+        _pendingMove = null;
+        _confirmMoveVisible = false;
+        _snackbar.Add($"Termin '{move.Event.Title}' verschoben!", Severity.Success);
+        await LoadEventsAsync();
+    }
+    #endregion
+
+    #region Kalender-Hilfsmethoden
+    private static DateTime GetWeekStart(DateTime date)
+    {
+        int diff = (7 + (date.DayOfWeek - DayOfWeek.Monday)) % 7;
+        return date.Date.AddDays(-diff);
+    }
+
+    private static List<DateTime> GetMonthGridDays(DateTime referenceDate)
+    {
+        DateTime firstOfMonth = new(referenceDate.Year, referenceDate.Month, 1);
+        DateTime gridStart = GetWeekStart(firstOfMonth);
+        return Enumerable.Range(0, 42).Select(i => gridStart.AddDays(i)).ToList();
+    }
+
+    private List<CalendarEventDto> GetAllDayEventsForDate(DateTime day)
+    {
+        return VisibleEvents
+            .Where(e => e.IsAllDay && e.StartTime.Date <= day.Date && e.EndTime.Date >= day.Date)
+            .OrderBy(e => e.Title)
+            .ToList();
+    }
+
+    private sealed record WeekEventLayoutItem(
+        CalendarEventDto Event,
+        double TopPx,
+        double HeightPx,
+        double LeftPercent,
+        double WidthPercent
+    );
+
+    private List<WeekEventLayoutItem> ComputeWeekDayLayout(DateTime day, int startHour, int endHour, double hourHeightPx)
+    {
+        DateTime gridStart = day.Date.AddHours(startHour);
+        DateTime gridEnd = day.Date.AddHours(endHour + 1);
+
+        var dayEvents = VisibleEvents
+            .Where(e => !e.IsAllDay && e.StartTime < gridEnd && e.EndTime > gridStart)
+            .OrderBy(e => e.StartTime)
+            .ThenByDescending(e => e.EndTime - e.StartTime)
+            .ToList();
+
+        if (dayEvents.Count == 0)
+        {
+            return [];
+        }
+
+        // In zusammenhängende Überlappungs-Cluster aufteilen
+        List<List<CalendarEventDto>> clusters = [];
+        List<CalendarEventDto> currentCluster = [];
+        DateTime clusterMaxEnd = DateTime.MinValue;
+
+        foreach (var ev in dayEvents)
+        {
+            DateTime clampedStart = ev.StartTime < gridStart ? gridStart : ev.StartTime;
+            DateTime clampedEnd = ev.EndTime > gridEnd ? gridEnd : ev.EndTime;
+            if (clampedEnd <= clampedStart)
+            {
+                clampedEnd = clampedStart.AddMinutes(30);
+            }
+
+            if (currentCluster.Count == 0 || clampedStart < clusterMaxEnd)
+            {
+                currentCluster.Add(ev);
+                if (clampedEnd > clusterMaxEnd)
+                {
+                    clusterMaxEnd = clampedEnd;
+                }
+            }
+            else
+            {
+                clusters.Add(currentCluster);
+                currentCluster = [ev];
+                clusterMaxEnd = clampedEnd;
+            }
+        }
+
+        if (currentCluster.Count > 0)
+        {
+            clusters.Add(currentCluster);
+        }
+
+        List<WeekEventLayoutItem> result = [];
+        foreach (var cluster in clusters)
+        {
+            List<DateTime> colEndTimes = [];
+            List<(CalendarEventDto Ev, int Col, DateTime Start, DateTime End)> placed = [];
+
+            foreach (var ev in cluster)
+            {
+                DateTime s = ev.StartTime < gridStart ? gridStart : ev.StartTime;
+                DateTime e = ev.EndTime > gridEnd ? gridEnd : ev.EndTime;
+                if (e <= s)
+                {
+                    e = s.AddMinutes(30);
+                }
+
+                int colIndex = -1;
+                for (int c = 0; c < colEndTimes.Count; c++)
+                {
+                    if (colEndTimes[c] <= s)
+                    {
+                        colIndex = c;
+                        colEndTimes[c] = e;
+                        break;
+                    }
+                }
+
+                if (colIndex == -1)
+                {
+                    colIndex = colEndTimes.Count;
+                    colEndTimes.Add(e);
+                }
+
+                placed.Add((ev, colIndex, s, e));
+            }
+
+            int totalCols = Math.Max(1, colEndTimes.Count);
+            double widthPct = 100.0 / totalCols;
+
+            foreach (var item in placed)
+            {
+                double topPx = (item.Start - gridStart).TotalHours * hourHeightPx;
+                double heightPx = Math.Max(22.0, (item.End - item.Start).TotalHours * hourHeightPx);
+                double leftPct = item.Col * widthPct;
+
+                result.Add(new WeekEventLayoutItem(item.Ev, topPx, heightPx, leftPct, widthPct));
+            }
+        }
+
+        return result;
+    }
+
+    private List<CalendarEventDto> GetTimedEventsForHourSlot(DateTime day, int hour)
+    {
+        return VisibleEvents
+            .Where(e => !e.IsAllDay && e.StartTime.Date == day.Date &&
+                        ((hour == 6 && e.StartTime.Hour <= 6) ||
+                         (hour == 22 && e.StartTime.Hour >= 22) ||
+                         e.StartTime.Hour == hour))
+            .OrderBy(e => e.StartTime)
+            .ToList();
+    }
+
+    private List<CalendarEventDto> GetEventsForDate(DateTime day)
+    {
+        return VisibleEvents
+            .Where(e => e.StartTime.Date <= day.Date && e.EndTime.Date >= day.Date)
+            .OrderByDescending(e => e.IsAllDay)
+            .ThenBy(e => e.StartTime)
+            .ToList();
+    }
+
+    private static string FormatEventRange(DateTime start, DateTime end, bool isAllDay)
+    {
+        return isAllDay
+            ? $"{start:ddd, dd.MM.yyyy} (Ganztägig)"
+            : $"{start:ddd, dd.MM.yyyy HH:mm} – {end:HH:mm} Uhr";
+    }
+
+    private static string GetEventColor(CalendarEventDto ev)
+    {
+        return ev.ColorHex ?? ev.LinkedCalendarColorHex ?? ev.FamilyMemberColorHex ?? "#4CAF50";
+    }
+
+    private static string GetContrastTextColor(string? hexColor)
+    {
+        if (string.IsNullOrWhiteSpace(hexColor))
+        {
+            return "#FFFFFF";
+        }
+
+        string hex = hexColor.Trim().TrimStart('#');
+        if (hex.Length == 3)
+        {
+            hex = string.Concat(hex[0], hex[0], hex[1], hex[1], hex[2], hex[2]);
+        }
+
+        if (hex.Length < 6 ||
+            !int.TryParse(hex[..2], NumberStyles.HexNumber, CultureInfo.InvariantCulture, out int r) ||
+            !int.TryParse(hex.Substring(2, 2), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out int g) ||
+            !int.TryParse(hex.Substring(4, 2), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out int b))
+        {
+            return "#FFFFFF";
+        }
+
+        double yiq = ((r * 299) + (g * 587) + (b * 114)) / 1000.0;
+        return yiq >= 150 ? "#1A1A1A" : "#FFFFFF";
+    }
+
+    private static string? ExtractRecipePath(string? description)
+    {
+        if (string.IsNullOrWhiteSpace(description))
+        {
+            return null;
+        }
+
+        int idx = description.IndexOf("/rezepte/", StringComparison.OrdinalIgnoreCase);
+        if (idx < 0)
+        {
+            return null;
+        }
+
+        string tail = description[idx..];
+        int endIdx = tail.IndexOfAny(['\r', '\n', ' ', '\t']);
+        string candidate = endIdx >= 0 ? tail[..endIdx] : tail;
+        string guidPart = candidate["/rezepte/".Length..];
+
+        return Guid.TryParse(guidPart, out _) ? candidate : null;
+    }
+    #endregion
+}

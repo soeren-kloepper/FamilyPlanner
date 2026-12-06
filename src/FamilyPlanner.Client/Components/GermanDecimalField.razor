@@ -1,0 +1,121 @@
+@using System.Globalization
+
+<MudTextField T="string"
+              Value="@_text"
+              ValueChanged="@OnTextChangedAsync"
+              OnBlur="@OnBlur"
+              Label="@Label"
+              Variant="@Variant"
+              Margin="@Margin"
+              Immediate="true"
+              InputMode="@(InputMode.@decimal)"
+              Style="@Style"
+              Class="@Class" />
+
+@code {
+    private static readonly CultureInfo DeCulture = new("de-DE");
+
+    [Parameter]
+    public decimal Value { get; set; }
+
+    [Parameter]
+    public EventCallback<decimal> ValueChanged { get; set; }
+
+    [Parameter]
+    public decimal? Min { get; set; }
+
+    [Parameter]
+    public decimal? Max { get; set; }
+
+    [Parameter]
+    public string? Label { get; set; }
+
+    [Parameter]
+    public Variant Variant { get; set; } = Variant.Outlined;
+
+    [Parameter]
+    public Margin Margin { get; set; } = Margin.None;
+
+    [Parameter]
+    public string? Style { get; set; }
+
+    [Parameter]
+    public string? Class { get; set; }
+
+    private string _text = "0";
+    private decimal _lastExternalValue;
+
+    protected override void OnInitialized()
+    {
+        _lastExternalValue = Value;
+        _text = FormatDecimal(Value);
+    }
+
+    protected override void OnParametersSet()
+    {
+        if (Value != _lastExternalValue)
+        {
+            _lastExternalValue = Value;
+            _text = FormatDecimal(Value);
+        }
+    }
+
+    private async Task OnTextChangedAsync(string? raw)
+    {
+        _text = raw ?? string.Empty;
+
+        if (TryParseFlexibleDecimal(_text, out decimal parsed))
+        {
+            if (Min.HasValue && parsed < Min.Value)
+            {
+                parsed = Min.Value;
+            }
+
+            if (Max.HasValue && parsed > Max.Value)
+            {
+                parsed = Max.Value;
+            }
+
+            _lastExternalValue = parsed;
+            await ValueChanged.InvokeAsync(parsed);
+        }
+    }
+
+    private void OnBlur()
+    {
+        if (TryParseFlexibleDecimal(_text, out decimal parsed))
+        {
+            if (Min.HasValue && parsed < Min.Value)
+            {
+                parsed = Min.Value;
+            }
+
+            if (Max.HasValue && parsed > Max.Value)
+            {
+                parsed = Max.Value;
+            }
+
+            _lastExternalValue = parsed;
+            _text = FormatDecimal(parsed);
+        }
+        else
+        {
+            _text = FormatDecimal(Value);
+        }
+    }
+
+    private static string FormatDecimal(decimal value) =>
+        value.ToString("0.####", DeCulture);
+
+    private static bool TryParseFlexibleDecimal(string? input, out decimal result)
+    {
+        result = 0m;
+        if (string.IsNullOrWhiteSpace(input))
+        {
+            return false;
+        }
+
+        string normalized = input.Trim().Replace(" ", string.Empty).Replace(',', '.');
+        return decimal.TryParse(normalized, NumberStyles.AllowLeadingSign | NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out result);
+    }
+}

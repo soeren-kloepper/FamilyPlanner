@@ -487,3 +487,6 @@ $RECYCLE.BIN/
 *.db-shm
 *.sqlite
 
+# Uploaded / downloaded recipe images
+wwwroot/uploads/
+

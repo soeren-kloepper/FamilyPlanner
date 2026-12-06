@@ -16,8 +16,8 @@ public sealed class RecipeServiceTests
     public RecipeServiceTests()
     {
         _db = TestDbContextFactory.Create();
-        _pantryService = new PantryService(_db, NullLogger<PantryService>.Instance);
-        _recipeService = new RecipeService(_db, _pantryService, NullLogger<RecipeService>.Instance);
+        _pantryService = new PantryService(_db, TestCurrentUserContext.Default, NullLogger<PantryService>.Instance);
+        _recipeService = new RecipeService(_db, TestCurrentUserContext.Default, _pantryService, NullLogger<RecipeService>.Instance);
     }
 
     [Fact]

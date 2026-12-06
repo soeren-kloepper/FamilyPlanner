@@ -7,6 +7,8 @@ namespace FamilyPlanner.Domain.Entities;
 /// </summary>
 public sealed class TimetableEntry : BaseEntity
 {
+    public Guid FamilyGroupId { get; set; }
+
     public Guid FamilyMemberId { get; set; }
 
     public FamilyMember? FamilyMember { get; set; }

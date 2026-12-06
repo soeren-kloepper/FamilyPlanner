@@ -8,6 +8,8 @@ namespace FamilyPlanner.Domain.Entities;
 /// </summary>
 public sealed class Recipe : BaseEntity
 {
+    public Guid FamilyGroupId { get; set; }
+
     public string Title { get; set; } = string.Empty;
 
     public string Description { get; set; } = string.Empty;
@@ -22,6 +24,12 @@ public sealed class Recipe : BaseEntity
 
     public string Instructions { get; set; } = string.Empty;
 
+    public string Tips { get; set; } = string.Empty;
+
+    public string PersonalNotes { get; set; } = string.Empty;
+
+    public bool IsThermomix { get; set; }
+
     public string? ImageUrl { get; set; }
 
     public string? SourceUrl { get; set; }
@@ -35,4 +43,14 @@ public sealed class Recipe : BaseEntity
     public int TimesCooked { get; set; }
 
     public List<RecipeIngredient> Ingredients { get; set; } = [];
+
+    public List<RecipeStep> Steps { get; set; } = [];
+
+    public List<RecipeListEntry> ListEntries { get; set; } = [];
+
+    public List<RecipeLink> LinkedSubRecipes { get; set; } = [];
+
+    public List<RecipeLink> LinkedInRecipes { get; set; } = [];
+
+    public List<RecipeRating> Ratings { get; set; } = [];
 }

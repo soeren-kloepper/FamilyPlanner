@@ -18,4 +18,11 @@ public sealed class RecipeIngredient : BaseEntity
     public string Unit { get; set; } = "g";
 
     public bool IsOptional { get; set; }
+
+    /// <summary>
+    /// Optionale Gruppierung (z. B. "Für den Teig", "Für die Soße").
+    /// </summary>
+    public string GroupName { get; set; } = string.Empty;
+
+    public int SortOrder { get; set; }
 }

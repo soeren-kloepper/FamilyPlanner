@@ -1,0 +1,304 @@
+@page "/rezeptlisten"
+@inject IRecipeListService _recipeListService
+@inject IRecipeService _recipeService
+@inject NavigationManager _navigationManager
+@inject ISnackbar _snackbar
+
+<PageTitle>Rezeptlisten - FamilyPlanner</PageTitle>
+
+<div class="d-flex justify-space-between align-center mb-4 flex-wrap gap-2">
+    <div>
+        <MudText Typo="Typo.h5" Style="font-weight: 700;">Rezeptlisten</MudText>
+        <MudText Typo="Typo.body2" Color="Color.Secondary">
+            Sammlungen anlegen, Gerichte zuordnen und als farbige Tags an Rezepten anzeigen.
+        </MudText>
+    </div>
+    <MudButton Variant="Variant.Filled" Color="Color.Success" StartIcon="@Icons.Material.Filled.Add"
+               OnClick="@OpenCreateDialog">
+        Neue Rezeptliste
+    </MudButton>
+</div>
+
+@if (_isLoading)
+{
+    <div class="d-flex justify-center pa-8">
+        <MudProgressCircular Color="Color.Success" Indeterminate="true" />
+    </div>
+}
+else if (_lists.Count == 0)
+{
+    <MudPaper Elevation="0" Class="pa-12 text-center" Style="border: 1px solid var(--mud-palette-lines-default); border-radius: 16px;">
+        <MudIcon Icon="@Icons.Material.Filled.Bookmarks" Size="Size.Large" Color="Color.Success" Class="mb-3" />
+        <MudText Typo="Typo.h6">Noch keine Rezeptlisten</MudText>
+        <MudText Typo="Typo.body2" Color="Color.Secondary" Class="mb-4">
+            Erstellen Sie z. B. „Favoriten“, „Schnell unter der Woche“ oder „Thermomix“.
+        </MudText>
+        <MudButton Variant="Variant.Filled" Color="Color.Success" StartIcon="@Icons.Material.Filled.Add"
+                   OnClick="@OpenCreateDialog">
+            Erste Rezeptliste anlegen
+        </MudButton>
+    </MudPaper>
+}
+else
+{
+    <div style="display: grid; grid-template-columns: repeat(auto-fill, minmax(175px, 1fr)); gap: 16px;">
+        @foreach (var list in _lists)
+        {
+            var assignedRecipes = _allRecipes.Where(r => list.RecipeIds.Contains(r.Id)).ToList();
+            List<string> previewImages = assignedRecipes
+                .Where(r => !string.IsNullOrWhiteSpace(r.ImageUrl))
+                .Select(r => r.ImageUrl!)
+                .Take(3)
+                .ToList();
+
+            <div @key="@list.Id" class="d-flex flex-column" style="height: 100%;">
+                <div style="@($"position: relative; aspect-ratio: 1 / 1; border-radius: 12px; overflow: hidden; cursor: pointer; border: 2px solid {list.ColorHex}; background: var(--mud-palette-background);")"
+                     @onclick="@(() => OpenListRecipes(list.Id))">
+                    @if (previewImages.Count == 1)
+                    {
+                        <img src="@previewImages[0]" alt="@list.Name"
+                             style="width: 100%; height: 100%; object-fit: cover; display: block;" />
+                    }
+                    else if (previewImages.Count == 2)
+                    {
+                        <div style="display: grid; grid-template-rows: 1fr 1fr; gap: 2px; width: 100%; height: 100%;">
+                            <img src="@previewImages[0]" alt="@list.Name"
+                                 style="width: 100%; height: 100%; object-fit: cover; display: block;" />
+                            <img src="@previewImages[1]" alt="@list.Name"
+                                 style="width: 100%; height: 100%; object-fit: cover; display: block;" />
+                        </div>
+                    }
+                    else if (previewImages.Count >= 3)
+                    {
+                        <div style="display: grid; grid-template-columns: 1fr 1fr; grid-template-rows: 1fr 1fr; gap: 2px; width: 100%; height: 100%;">
+                            <img src="@previewImages[0]" alt="@list.Name"
+                                 style="grid-column: span 2; width: 100%; height: 100%; object-fit: cover; display: block;" />
+                            <img src="@previewImages[1]" alt="@list.Name"
+                                 style="width: 100%; height: 100%; object-fit: cover; display: block;" />
+                            <img src="@previewImages[2]" alt="@list.Name"
+                                 style="width: 100%; height: 100%; object-fit: cover; display: block;" />
+                        </div>
+                    }
+                    else
+                    {
+                        <div style="@($"width: 100%; height: 100%; background: linear-gradient(135deg, {list.ColorHex}33, {list.ColorHex}14); display: flex; align-items: center; justify-content: center;")">
+                            <MudIcon Icon="@Icons.Material.Filled.Bookmarks" Size="Size.Large" Style="@($"color: {list.ColorHex}; opacity: 0.85;")" />
+                        </div>
+                    }
+
+                    <div style="@($"position: absolute; top: 8px; left: 8px; width: 14px; height: 14px; border-radius: 50%; background-color: {list.ColorHex}; border: 2px solid rgba(255,255,255,0.85);")"></div>
+                </div>
+
+                <div class="d-flex align-start justify-space-between gap-1 mt-2">
+                    <MudText Typo="Typo.subtitle2"
+                             Style="font-weight: 700; line-height: 1.3; cursor: pointer; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;"
+                             @onclick="@(() => OpenListRecipes(list.Id))">
+                        @list.Name
+                    </MudText>
+                    <MudMenu Icon="@Icons.Material.Filled.MoreVert"
+                             Size="Size.Small"
+                             Dense="true"
+                             AnchorOrigin="Origin.BottomRight"
+                             TransformOrigin="Origin.TopRight"
+                             Style="margin-top: -4px; margin-right: -6px;">
+                        <MudMenuItem Icon="@Icons.Material.Filled.OpenInNew" OnClick="@(() => OpenListRecipes(list.Id))">
+                            Öffnen
+                        </MudMenuItem>
+                        <MudMenuItem Icon="@Icons.Material.Filled.Edit" OnClick="@(() => OpenEditDialog(list))">
+                            Bearbeiten
+                        </MudMenuItem>
+                        <MudMenuItem Icon="@Icons.Material.Filled.Delete" IconColor="Color.Error" OnClick="@(() => DeleteListAsync(list.Id))">
+                            <MudText Color="Color.Error">Löschen</MudText>
+                        </MudMenuItem>
+                    </MudMenu>
+                </div>
+
+                <MudText Typo="Typo.caption" Color="Color.Secondary" Class="mt-1">
+                    @assignedRecipes.Count @(assignedRecipes.Count == 1 ? "Gericht" : "Gerichte")
+                </MudText>
+
+                @if (list.ForBreakfast || list.ForLunch || list.ForDinner)
+                {
+                    <div class="d-flex flex-wrap gap-1 mt-1">
+                        @if (list.ForBreakfast)
+                        {
+                            <MudChip T="string" Size="Size.Small" Variant="Variant.Outlined" Color="Color.Warning" Style="height: 20px; font-size: 11px;">Frühstück</MudChip>
+                        }
+                        @if (list.ForLunch)
+                        {
+                            <MudChip T="string" Size="Size.Small" Variant="Variant.Outlined" Color="Color.Info" Style="height: 20px; font-size: 11px;">Mittag</MudChip>
+                        }
+                        @if (list.ForDinner)
+                        {
+                            <MudChip T="string" Size="Size.Small" Variant="Variant.Outlined" Color="Color.Success" Style="height: 20px; font-size: 11px;">Abend</MudChip>
+                        }
+                    </div>
+                }
+            </div>
+        }
+    </div>
+}
+
+<MudDialog @bind-Visible="@_dialogVisible" Options="@_dialogOptions">
+    <TitleContent>
+        <MudText Typo="Typo.h6">@(_editingListId.HasValue ? "Rezeptliste bearbeiten" : "Neue Rezeptliste")</MudText>
+    </TitleContent>
+    <DialogContent>
+        <MudTextField @bind-Value="@_dialogName" Label="Listenname" Required="true" Variant="Variant.Outlined" Class="mb-3" />
+        <MudTextField @bind-Value="@_dialogDescription" Label="Beschreibung (optional)" Variant="Variant.Outlined" Class="mb-3" />
+        <MudSelect T="string" @bind-Value="@_dialogColor" Label="Tag-Farbe" Variant="Variant.Outlined" Class="mb-3">
+            <MudSelectItem Value="@("#4CAF50")">Grün</MudSelectItem>
+            <MudSelectItem Value="@("#2196F3")">Blau</MudSelectItem>
+            <MudSelectItem Value="@("#FF9800")">Orange</MudSelectItem>
+            <MudSelectItem Value="@("#E91E63")">Pink</MudSelectItem>
+            <MudSelectItem Value="@("#9C27B0")">Lila</MudSelectItem>
+            <MudSelectItem Value="@("#009688")">Türkis</MudSelectItem>
+        </MudSelect>
+
+        <MudText Typo="Typo.subtitle2" Style="font-weight: 600;" Class="mb-1">Geeignet für Essensplanung:</MudText>
+        <div class="d-flex gap-3 flex-wrap">
+            <MudCheckBox T="bool" @bind-Value="@_dialogForBreakfast" Color="Color.Warning" Label="Frühstück" />
+            <MudCheckBox T="bool" @bind-Value="@_dialogForLunch" Color="Color.Info" Label="Mittagessen" />
+            <MudCheckBox T="bool" @bind-Value="@_dialogForDinner" Color="Color.Success" Label="Abendbrot" />
+        </div>
+    </DialogContent>
+    <DialogActions>
+        <MudButton OnClick="@(() => _dialogVisible = false)">Abbrechen</MudButton>
+        <MudButton Color="Color.Success" Variant="Variant.Filled" OnClick="@SaveDialogAsync">Speichern</MudButton>
+    </DialogActions>
+</MudDialog>
+
+@code {
+    private List<RecipeListDto> _lists = [];
+    private List<RecipeDto> _allRecipes = [];
+    private readonly Dictionary<Guid, Guid?> _selectedRecipeToAdd = new();
+    private bool _isLoading = true;
+
+    private bool _dialogVisible = false;
+    private Guid? _editingListId = null;
+    private string _dialogName = string.Empty;
+    private string _dialogDescription = string.Empty;
+    private string _dialogColor = "#4CAF50";
+    private bool _dialogForBreakfast = false;
+    private bool _dialogForLunch = false;
+    private bool _dialogForDinner = false;
+    private readonly DialogOptions _dialogOptions = new() { MaxWidth = MaxWidth.Small, FullWidth = true };
+
+    protected override async Task OnInitializedAsync()
+    {
+        await LoadDataAsync();
+    }
+
+    private async Task LoadDataAsync()
+    {
+        _isLoading = true;
+        try
+        {
+            var listsTask = _recipeListService.GetAllAsync();
+            var recipesTask = _recipeService.GetAllAsync();
+            await Task.WhenAll(listsTask, recipesTask);
+
+            _lists = listsTask.Result;
+            _allRecipes = recipesTask.Result;
+        }
+        finally
+        {
+            _isLoading = false;
+        }
+    }
+
+    private void OpenListRecipes(Guid listId) =>
+        _navigationManager.NavigateTo($"rezepte?listId={listId}");
+
+    private Guid? GetSelectedAddRecipe(Guid listId) =>
+        _selectedRecipeToAdd.TryGetValue(listId, out var val) ? val : null;
+
+    private void SetSelectedAddRecipe(Guid listId, Guid? recipeId) =>
+        _selectedRecipeToAdd[listId] = recipeId;
+
+    private void OpenCreateDialog()
+    {
+        _editingListId = null;
+        _dialogName = string.Empty;
+        _dialogDescription = string.Empty;
+        _dialogColor = "#4CAF50";
+        _dialogForBreakfast = false;
+        _dialogForLunch = false;
+        _dialogForDinner = false;
+        _dialogVisible = true;
+    }
+
+    private void OpenEditDialog(RecipeListDto list)
+    {
+        _editingListId = list.Id;
+        _dialogName = list.Name;
+        _dialogDescription = list.Description;
+        _dialogColor = list.ColorHex;
+        _dialogForBreakfast = list.ForBreakfast;
+        _dialogForLunch = list.ForLunch;
+        _dialogForDinner = list.ForDinner;
+        _dialogVisible = true;
+    }
+
+    private async Task SaveDialogAsync()
+    {
+        if (string.IsNullOrWhiteSpace(_dialogName))
+        {
+            _snackbar.Add("Bitte einen Namen eingeben.", Severity.Warning);
+            return;
+        }
+
+        if (_editingListId.HasValue)
+        {
+            await _recipeListService.UpdateAsync(_editingListId.Value, new UpdateRecipeListDto(
+                _dialogName.Trim(),
+                _dialogColor,
+                _dialogDescription.Trim(),
+                _dialogForBreakfast,
+                _dialogForLunch,
+                _dialogForDinner));
+            _snackbar.Add("Rezeptliste aktualisiert!", Severity.Success);
+        }
+        else
+        {
+            await _recipeListService.CreateAsync(new CreateRecipeListDto(
+                _dialogName.Trim(),
+                _dialogColor,
+                _dialogDescription.Trim(),
+                _dialogForBreakfast,
+                _dialogForLunch,
+                _dialogForDinner));
+            _snackbar.Add("Rezeptliste erstellt!", Severity.Success);
+        }
+
+        _dialogVisible = false;
+        await LoadDataAsync();
+    }
+
+    private async Task DeleteListAsync(Guid id)
+    {
+        await _recipeListService.DeleteAsync(id);
+        _snackbar.Add("Rezeptliste gelöscht.", Severity.Info);
+        await LoadDataAsync();
+    }
+
+    private async Task AddRecipeToListAsync(Guid listId)
+    {
+        if (!_selectedRecipeToAdd.TryGetValue(listId, out Guid? recipeId) || !recipeId.HasValue)
+        {
+            return;
+        }
+
+        await _recipeListService.AddRecipeToListAsync(listId, recipeId.Value);
+        _selectedRecipeToAdd[listId] = null;
+        _snackbar.Add("Gericht zur Liste hinzugefügt!", Severity.Success);
+        await LoadDataAsync();
+    }
+
+    private async Task RemoveRecipeFromListAsync(Guid listId, Guid recipeId)
+    {
+        await _recipeListService.RemoveRecipeFromListAsync(listId, recipeId);
+        _snackbar.Add("Gericht aus Liste entfernt.", Severity.Info);
+        await LoadDataAsync();
+    }
+}

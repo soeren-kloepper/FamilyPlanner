@@ -30,6 +30,10 @@ public static class DependencyInjection
         services.Configure<GeminiConfig>(configuration.GetSection(GeminiConfig.SectionName));
         services.AddHttpClient<GeminiRecipeExtractor>();
         services.AddScoped<IRecipeExtractor>(provider => provider.GetRequiredService<GeminiRecipeExtractor>());
+        services.AddHttpClient<IGeminiOfferSearchClient, GeminiOfferSearchClient>(client =>
+        {
+            client.Timeout = TimeSpan.FromMinutes(3);
+        });
 
         return services;
     }

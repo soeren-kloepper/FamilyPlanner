@@ -1,0 +1,625 @@
+@page "/rezepte"
+@using FamilyPlanner.Shared.Helpers
+@inject IRecipeService _recipeService
+@inject IRecipeImportService _recipeImportService
+@inject IRecipeListService _recipeListService
+@inject IPantryService _pantryService
+@inject NavigationManager _navigationManager
+@inject ISnackbar _snackbar
+
+<PageTitle>Rezepte - FamilyPlanner</PageTitle>
+
+<div class="d-flex justify-space-between align-center mb-4 flex-wrap gap-2">
+    <div>
+        <MudText Typo="Typo.h5" Style="font-weight: 700;">Rezeptsammlung</MudText>
+        <MudText Typo="Typo.body2" Color="Color.Secondary">
+            Rezepte mit Bildern, Rezeptlisten, gruppierten Zutaten und Cookidoo-/Thermomix-Schritten verwalten.
+        </MudText>
+    </div>
+    <div class="d-flex align-center gap-2 flex-wrap">
+        <MudTooltip Text="Rezeptlisten">
+            <MudIconButton Icon="@Icons.Material.Filled.Bookmarks" Variant="Variant.Outlined" Color="Color.Default"
+                           Href="rezeptlisten" aria-label="Rezeptlisten" />
+        </MudTooltip>
+        <MudTooltip Text="Rezept importieren (URL / HTML)">
+            <MudIconButton Icon="@Icons.Material.Filled.CloudUpload" Variant="Variant.Outlined" Color="Color.Success"
+                           OnClick="@OpenImportDialog" aria-label="Rezept importieren" />
+        </MudTooltip>
+        @if (_selectedListId.HasValue)
+        {
+            <MudButton Variant="Variant.Outlined" Color="Color.Success" StartIcon="@Icons.Material.Filled.PlaylistAdd"
+                       OnClick="@OpenAddToListDialog">
+                Zur Liste hinzufügen
+            </MudButton>
+        }
+        <MudButton Variant="Variant.Filled" Color="Color.Success" StartIcon="@Icons.Material.Filled.Add"
+                   OnClick="@OpenCreateDialog">
+            Neues Rezept
+        </MudButton>
+    </div>
+</div>
+
+<!-- Such- & Filterleiste -->
+<MudPaper Elevation="0" Class="pa-3 mb-4 d-flex align-center gap-3 flex-wrap" Style="border: 1px solid var(--mud-palette-lines-default); border-radius: 16px;">
+    <MudTextField @bind-Value="@_searchTerm" Placeholder="Rezept suchen..." Variant="Variant.Outlined"
+                  Margin="Margin.Dense" Adornment="Adornment.Start" AdornmentIcon="@Icons.Material.Filled.Search"
+                  Style="min-width: 210px; max-width: 260px;" Immediate="true" OnKeyUp="@OnSearchChanged" />
+
+    @if (_recipeLists.Count > 0)
+    {
+        <MudSelect T="Guid?" @bind-Value="@_selectedListId" Label="Rezeptliste" Variant="Variant.Outlined"
+                   Margin="Margin.Dense" Style="width: 185px;" Clearable="true">
+            <MudSelectItem T="Guid?" Value="@((Guid?)null)">Alle Listen</MudSelectItem>
+            @foreach (var list in _recipeLists)
+            {
+                <MudSelectItem T="Guid?" Value="@((Guid?)list.Id)">@list.Name</MudSelectItem>
+            }
+        </MudSelect>
+    }
+
+    <MudSelect T="ThermomixFilterMode" @bind-Value="@_thermomixFilter" Label="Thermomix®" Variant="Variant.Outlined"
+               Margin="Margin.Dense" Style="width: 175px;">
+        <MudSelectItem Value="@ThermomixFilterMode.All">Alle</MudSelectItem>
+        <MudSelectItem Value="@ThermomixFilterMode.OnlyThermomix">Nur Thermomix®</MudSelectItem>
+        <MudSelectItem Value="@ThermomixFilterMode.WithoutThermomix">Ohne Thermomix®</MudSelectItem>
+    </MudSelect>
+
+    <MudSelect T="DurationFilterMode" @bind-Value="@_totalDurationFilter" Label="Gesamtdauer" Variant="Variant.Outlined"
+               Margin="Margin.Dense" Style="width: 165px;">
+        <MudSelectItem Value="@DurationFilterMode.All">Alle Dauern</MudSelectItem>
+        <MudSelectItem Value="@DurationFilterMode.UpTo15">Bis 15 Min</MudSelectItem>
+        <MudSelectItem Value="@DurationFilterMode.UpTo30">Bis 30 Min</MudSelectItem>
+        <MudSelectItem Value="@DurationFilterMode.UpTo60">Bis 60 Min</MudSelectItem>
+        <MudSelectItem Value="@DurationFilterMode.Over60">Über 60 Min</MudSelectItem>
+    </MudSelect>
+
+    <MudSelect T="DurationFilterMode" @bind-Value="@_prepDurationFilter" Label="Zubereitung" Variant="Variant.Outlined"
+               Margin="Margin.Dense" Style="width: 165px;">
+        <MudSelectItem Value="@DurationFilterMode.All">Alle</MudSelectItem>
+        <MudSelectItem Value="@DurationFilterMode.UpTo15">Bis 15 Min</MudSelectItem>
+        <MudSelectItem Value="@DurationFilterMode.UpTo30">Bis 30 Min</MudSelectItem>
+        <MudSelectItem Value="@DurationFilterMode.UpTo60">Bis 60 Min</MudSelectItem>
+        <MudSelectItem Value="@DurationFilterMode.Over60">Über 60 Min</MudSelectItem>
+    </MudSelect>
+
+    <MudSelect T="RecipeSortMode" @bind-Value="@_sortMode" Label="Sortierung" Variant="Variant.Outlined"
+               Margin="Margin.Dense" Style="width: 215px;">
+        <MudSelectItem Value="@RecipeSortMode.Default">Standard</MudSelectItem>
+        <MudSelectItem Value="@RecipeSortMode.TitleAsc">Name (A–Z)</MudSelectItem>
+        <MudSelectItem Value="@RecipeSortMode.TotalTimeAsc">Gesamtdauer (kürzeste)</MudSelectItem>
+        <MudSelectItem Value="@RecipeSortMode.TotalTimeDesc">Gesamtdauer (längste)</MudSelectItem>
+        <MudSelectItem Value="@RecipeSortMode.PrepTimeAsc">Zubereitung (kürzeste)</MudSelectItem>
+        <MudSelectItem Value="@RecipeSortMode.PrepTimeDesc">Zubereitung (längste)</MudSelectItem>
+        <MudSelectItem Value="@RecipeSortMode.TimesCookedDesc">Am häufigsten gekocht</MudSelectItem>
+        <MudSelectItem Value="@RecipeSortMode.TimesCookedAsc">Noch nie / selten gekocht</MudSelectItem>
+    </MudSelect>
+
+    <MudTooltip Text="Nur Rezepte anzeigen, bei denen alle Zutaten in ausreichender Menge im Vorrat sind">
+        <MudChip T="bool"
+                 Variant="@(_onlyCookableFromPantry ? Variant.Filled : Variant.Outlined)"
+                 Color="Color.Success"
+                 Icon="@Icons.Material.Filled.Kitchen"
+                 OnClick="@(() => _onlyCookableFromPantry = !_onlyCookableFromPantry)">
+            Ohne Einkauf kochbar
+        </MudChip>
+    </MudTooltip>
+
+    @if (HasActiveFilters)
+    {
+        <MudButton Variant="Variant.Text" Color="Color.Default" Size="Size.Small"
+                   StartIcon="@Icons.Material.Filled.Clear" OnClick="@ResetFiltersAsync">
+            Zurücksetzen
+        </MudButton>
+    }
+</MudPaper>
+
+@{
+    var visibleRecipes = GetVisibleRecipes();
+}
+
+@if (_isLoading)
+{
+    <div class="d-flex justify-center pa-8">
+        <MudProgressCircular Color="Color.Success" Indeterminate="true" />
+    </div>
+}
+else if (visibleRecipes.Count == 0)
+{
+    <MudPaper Elevation="0" Class="pa-12 text-center" Style="border: 1px solid var(--mud-palette-lines-default); border-radius: 16px;">
+        <MudIcon Icon="@Icons.Material.Filled.RestaurantMenu" Size="Size.Large" Color="Color.Success" Class="mb-3" />
+        <MudText Typo="Typo.h6">Keine Rezepte gefunden</MudText>
+        <MudText Typo="Typo.body2" Color="Color.Secondary" Class="mb-4">
+            Importieren Sie ein Rezept von einer Koch-Website oder erstellen Sie Ihr erstes Familienrezept.
+        </MudText>
+        <MudButton Variant="Variant.Filled" Color="Color.Success" StartIcon="@Icons.Material.Filled.CloudDownload" OnClick="@OpenImportDialog">
+            Rezept per URL importieren
+        </MudButton>
+    </MudPaper>
+}
+else
+{
+    <div style="display: grid; grid-template-columns: repeat(auto-fill, minmax(175px, 1fr)); gap: 16px;">
+        @foreach (var recipe in visibleRecipes)
+        {
+            <div @key="@recipe.Id" class="d-flex flex-column" style="height: 100%;">
+                    <div style="position: relative; aspect-ratio: 1 / 1; border-radius: 12px; overflow: hidden; cursor: pointer; border: 1px solid var(--mud-palette-lines-default);"
+                         @onclick="@(() => OpenRecipePage(recipe.Id))">
+                        @if (!string.IsNullOrWhiteSpace(recipe.ImageUrl))
+                        {
+                            <img src="@recipe.ImageUrl" alt="@recipe.Title"
+                                 style="width: 100%; height: 100%; object-fit: cover; display: block;" />
+                        }
+                        else
+                        {
+                            <div style="width: 100%; height: 100%; background: linear-gradient(135deg, rgba(76, 175, 80, 0.14), rgba(46, 125, 50, 0.06)); display: flex; align-items: center; justify-content: center;">
+                                <MudIcon Icon="@Icons.Material.Filled.RestaurantMenu" Size="Size.Large" Color="Color.Success" Style="opacity: 0.6;" />
+                            </div>
+                        }
+
+                        @if (recipe.IsThermomix)
+                        {
+                            <div title="Thermomix®-Gericht"
+                                 style="position: absolute; bottom: 8px; right: 8px; width: 28px; height: 28px; border-radius: 50%; background: rgba(0, 0, 0, 0.65); color: #81c784; display: flex; align-items: center; justify-content: center;">
+                                <MudIcon Icon="@Icons.Material.Filled.Blender" Style="font-size: 16px;" />
+                            </div>
+                        }
+                    </div>
+
+                    <div class="d-flex align-start justify-space-between gap-1 mt-2">
+                        <MudText Typo="Typo.subtitle2"
+                                 Style="font-weight: 700; line-height: 1.3; cursor: pointer; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;"
+                                 @onclick="@(() => OpenRecipePage(recipe.Id))">
+                            @recipe.Title
+                        </MudText>
+                        <MudMenu Icon="@Icons.Material.Filled.MoreVert"
+                                 Size="Size.Small"
+                                 Dense="true"
+                                 AnchorOrigin="Origin.BottomRight"
+                                 TransformOrigin="Origin.TopRight"
+                                 Style="margin-top: -4px; margin-right: -6px;">
+                            <MudMenuItem Icon="@Icons.Material.Filled.OpenInNew" OnClick="@(() => OpenRecipePage(recipe.Id))">
+                                Öffnen
+                            </MudMenuItem>
+                            <MudMenuItem Icon="@Icons.Material.Filled.Edit" OnClick="@(() => OpenEditDialog(recipe))">
+                                Bearbeiten
+                            </MudMenuItem>
+                            <MudMenuItem Icon="@Icons.Material.Filled.SoupKitchen" IconColor="Color.Success" OnClick="@(() => CookRecipeAsync(recipe))">
+                                Jetzt kochen
+                            </MudMenuItem>
+                            @if (_selectedListId.HasValue)
+                            {
+                                <MudMenuItem Icon="@Icons.Material.Filled.PlaylistRemove" IconColor="Color.Error"
+                                             OnClick="@(() => RemoveFromSelectedListAsync(recipe.Id))">
+                                    <MudText Color="Color.Error">Aus Liste entfernen</MudText>
+                                </MudMenuItem>
+                            }
+                        </MudMenu>
+                    </div>
+
+                    <div class="d-flex align-center gap-2 mt-1">
+                        <MudText Typo="Typo.caption" Color="Color.Secondary">
+                            @FormatDuration(recipe.PreparationTimeMinutes + recipe.CookingTimeMinutes)
+                        </MudText>
+                        @if (recipe.RatingCount > 0)
+                        {
+                            <MudText Typo="Typo.caption" Style="color: #ffb300; font-weight: 600;">
+                                &#9733; @recipe.AverageRating.ToString("0.0")
+                            </MudText>
+                        }
+                    </div>
+
+                    @if (recipe.Lists is { Count: > 0 })
+                    {
+                        <div class="d-flex flex-wrap gap-1 mt-1">
+                            @foreach (var tag in recipe.Lists)
+                            {
+                                <MudChip T="string" Size="Size.Small" Variant="Variant.Filled"
+                                         Style="@($"background-color: {tag.ColorHex}; color: white; height: 20px; font-size: 11px;")">
+                                    @tag.Name
+                                </MudChip>
+                            }
+                        </div>
+                    }
+            </div>
+        }
+    </div>
+}
+
+<!-- Dialog: Rezept Importieren (URL oder HTML) -->
+<MudDialog @bind-Visible="@_importDialogVisible" Options="@_dialogOptions">
+    <TitleContent>
+        <MudText Typo="Typo.h6">Rezept per URL oder HTML importieren</MudText>
+    </TitleContent>
+    <DialogContent>
+        <MudText Typo="Typo.body2" Color="Color.Secondary" Class="mb-3">
+            Geben Sie eine URL einer Rezeptseite ein (z. B. Cookidoo, Chefkoch, Essen &amp; Trinken) oder fügen Sie den HTML-Quellcode ein.
+            Wenn beides angegeben wird, wird ausschließlich das HTML verarbeitet und die URL nur als Link zum Originalrezept gespeichert.
+        </MudText>
+
+        <MudTextField @bind-Value="@_importUrl" Label="Rezept-URL" Placeholder="https://www.chefkoch.de/rezepte/..."
+                      Variant="Variant.Outlined" Class="mb-3" />
+
+        <MudText Typo="Typo.caption" Class="mb-1" Style="font-weight: 600;">ODER HTML-QUELLCODE EINFÜGEN:</MudText>
+        <MudTextField @bind-Value="@_importHtml" Label="HTML / Quelltext" Lines="5" Variant="Variant.Outlined"
+                      Placeholder="<script type='application/ld+json'>...</script> oder HTML-Ausschnitt" />
+    </DialogContent>
+    <DialogActions>
+        <MudButton OnClick="@(() => _importDialogVisible = false)">Abbrechen</MudButton>
+        <MudButton Color="Color.Success" Variant="Variant.Filled" StartIcon="@Icons.Material.Filled.Download"
+                   OnClick="@PerformImportAsync" Disabled="@_isImporting">
+            @(_isImporting ? "Importiere..." : "Jetzt importieren")
+        </MudButton>
+    </DialogActions>
+</MudDialog>
+
+<RecipeFormDialog @bind-Visible="@_editDialogVisible"
+                  RecipeToEdit="@_recipeToEdit"
+                  RecipeLists="@_recipeLists"
+                  OnSaved="@RefreshAllAsync" />
+
+<MudDialog @bind-Visible="@_addToListDialogVisible" Options="@_dialogOptions">
+    <TitleContent>
+        <MudText Typo="Typo.h6">
+            Gericht zu „@(_recipeLists.FirstOrDefault(l => l.Id == _selectedListId)?.Name ?? "Liste")“ hinzufügen
+        </MudText>
+    </TitleContent>
+    <DialogContent>
+        <MudAutocomplete T="RecipeDto"
+                         @bind-Value="@_selectedRecipeForList"
+                         Label="Rezept suchen..."
+                         SearchFunc="@SearchRecipesForListAsync"
+                         ToStringFunc="@(r => r?.Title ?? string.Empty)"
+                         ResetValueOnEmptyText="true"
+                         CoerceText="true"
+                         Clearable="true"
+                         MaxItems="25"
+                         AdornmentIcon="@Icons.Material.Filled.Search"
+                         Variant="Variant.Outlined" />
+    </DialogContent>
+    <DialogActions>
+        <MudButton OnClick="@(() => _addToListDialogVisible = false)">Abbrechen</MudButton>
+        <MudButton Color="Color.Success" Variant="Variant.Filled"
+                   Disabled="@(_selectedRecipeForList is null)"
+                   OnClick="@AddSelectedRecipeToListAsync">
+            Hinzufügen
+        </MudButton>
+    </DialogActions>
+</MudDialog>
+
+@code {
+    private enum ThermomixFilterMode
+    {
+        All,
+        OnlyThermomix,
+        WithoutThermomix
+    }
+
+    private enum DurationFilterMode
+    {
+        All,
+        UpTo15,
+        UpTo30,
+        UpTo60,
+        Over60
+    }
+
+    private enum RecipeSortMode
+    {
+        Default,
+        TitleAsc,
+        TotalTimeAsc,
+        TotalTimeDesc,
+        PrepTimeAsc,
+        PrepTimeDesc,
+        TimesCookedDesc,
+        TimesCookedAsc
+    }
+
+    private List<RecipeDto> _recipes = [];
+    private List<RecipeListDto> _recipeLists = [];
+    private List<PantryItemDto> _pantryItems = [];
+    private bool _isLoading = true;
+    private string _searchTerm = string.Empty;
+    private Guid? _selectedListId = null;
+    private ThermomixFilterMode _thermomixFilter = ThermomixFilterMode.All;
+    private DurationFilterMode _totalDurationFilter = DurationFilterMode.All;
+    private DurationFilterMode _prepDurationFilter = DurationFilterMode.All;
+    private RecipeSortMode _sortMode = RecipeSortMode.Default;
+    private bool _onlyCookableFromPantry = false;
+
+    private bool HasActiveFilters =>
+        !string.IsNullOrWhiteSpace(_searchTerm) ||
+        _selectedListId.HasValue ||
+        _thermomixFilter != ThermomixFilterMode.All ||
+        _totalDurationFilter != DurationFilterMode.All ||
+        _prepDurationFilter != DurationFilterMode.All ||
+        _sortMode != RecipeSortMode.Default ||
+        _onlyCookableFromPantry;
+
+    // Import Dialog
+    private bool _importDialogVisible = false;
+    private string _importUrl = string.Empty;
+    private string _importHtml = string.Empty;
+    private bool _isImporting = false;
+
+    [SupplyParameterFromQuery(Name = "listId")]
+    private Guid? ListIdParam { get; set; }
+
+    private Guid? _lastAppliedListIdParam;
+
+    // Create / Edit Dialog
+    private bool _editDialogVisible = false;
+    private RecipeDto? _recipeToEdit = null;
+
+    // Add-to-List Dialog
+    private bool _addToListDialogVisible = false;
+    private RecipeDto? _selectedRecipeForList = null;
+
+    private readonly DialogOptions _dialogOptions = new() { MaxWidth = MaxWidth.Small, FullWidth = true };
+
+    protected override void OnParametersSet()
+    {
+        if (ListIdParam != _lastAppliedListIdParam)
+        {
+            _lastAppliedListIdParam = ListIdParam;
+            _selectedListId = ListIdParam;
+        }
+    }
+
+    protected override async Task OnInitializedAsync()
+    {
+        await RefreshAllAsync();
+    }
+
+    private async Task RefreshAllAsync()
+    {
+        await Task.WhenAll(LoadRecipeListsAsync(), LoadPantryAsync(), LoadRecipesAsync());
+    }
+
+    private async Task LoadPantryAsync()
+    {
+        try
+        {
+            _pantryItems = await _pantryService.GetAllAsync();
+        }
+        catch
+        {
+            _pantryItems = [];
+        }
+    }
+
+    private async Task LoadRecipeListsAsync()
+    {
+        _recipeLists = await _recipeListService.GetAllAsync();
+    }
+
+    private async Task LoadRecipesAsync()
+    {
+        _isLoading = true;
+        try
+        {
+            _recipes = await _recipeService.GetAllAsync(_searchTerm, null);
+        }
+        finally
+        {
+            _isLoading = false;
+        }
+    }
+
+    private List<RecipeDto> GetVisibleRecipes()
+    {
+        IEnumerable<RecipeDto> query = _recipes;
+
+        if (_selectedListId.HasValue)
+        {
+            query = query.Where(r => r.Lists is not null && r.Lists.Any(l => l.Id == _selectedListId.Value));
+        }
+
+        if (_onlyCookableFromPantry)
+        {
+            query = query.Where(r => PantryStockMatcher.HasAllIngredientsInStock(r, _pantryItems));
+        }
+
+        query = _thermomixFilter switch
+        {
+            ThermomixFilterMode.OnlyThermomix => query.Where(r => r.IsThermomix),
+            ThermomixFilterMode.WithoutThermomix => query.Where(r => !r.IsThermomix),
+            _ => query
+        };
+
+        query = _totalDurationFilter switch
+        {
+            DurationFilterMode.UpTo15 => query.Where(r => r.PreparationTimeMinutes + r.CookingTimeMinutes <= 15),
+            DurationFilterMode.UpTo30 => query.Where(r => r.PreparationTimeMinutes + r.CookingTimeMinutes <= 30),
+            DurationFilterMode.UpTo60 => query.Where(r => r.PreparationTimeMinutes + r.CookingTimeMinutes <= 60),
+            DurationFilterMode.Over60 => query.Where(r => r.PreparationTimeMinutes + r.CookingTimeMinutes > 60),
+            _ => query
+        };
+
+        query = _prepDurationFilter switch
+        {
+            DurationFilterMode.UpTo15 => query.Where(r => r.PreparationTimeMinutes <= 15),
+            DurationFilterMode.UpTo30 => query.Where(r => r.PreparationTimeMinutes <= 30),
+            DurationFilterMode.UpTo60 => query.Where(r => r.PreparationTimeMinutes <= 60),
+            DurationFilterMode.Over60 => query.Where(r => r.PreparationTimeMinutes > 60),
+            _ => query
+        };
+
+        query = _sortMode switch
+        {
+            RecipeSortMode.TitleAsc => query.OrderBy(r => r.Title, StringComparer.CurrentCultureIgnoreCase),
+            RecipeSortMode.TotalTimeAsc => query.OrderBy(r => r.PreparationTimeMinutes + r.CookingTimeMinutes).ThenBy(r => r.Title),
+            RecipeSortMode.TotalTimeDesc => query.OrderByDescending(r => r.PreparationTimeMinutes + r.CookingTimeMinutes).ThenBy(r => r.Title),
+            RecipeSortMode.PrepTimeAsc => query.OrderBy(r => r.PreparationTimeMinutes).ThenBy(r => r.Title),
+            RecipeSortMode.PrepTimeDesc => query.OrderByDescending(r => r.PreparationTimeMinutes).ThenBy(r => r.Title),
+            RecipeSortMode.TimesCookedDesc => query.OrderByDescending(r => r.TimesCooked).ThenBy(r => r.Title),
+            RecipeSortMode.TimesCookedAsc => query.OrderBy(r => r.TimesCooked).ThenBy(r => r.Title),
+            _ => query
+        };
+
+        return query.ToList();
+    }
+
+    private async Task ResetFiltersAsync()
+    {
+        bool needReload = !string.IsNullOrWhiteSpace(_searchTerm);
+        _searchTerm = string.Empty;
+        _selectedListId = null;
+        _thermomixFilter = ThermomixFilterMode.All;
+        _totalDurationFilter = DurationFilterMode.All;
+        _prepDurationFilter = DurationFilterMode.All;
+        _sortMode = RecipeSortMode.Default;
+        _onlyCookableFromPantry = false;
+
+        if (needReload)
+        {
+            await LoadRecipesAsync();
+        }
+    }
+
+    private async Task OnSearchChanged() => await LoadRecipesAsync();
+
+    private void OpenRecipePage(Guid id) => _navigationManager.NavigateTo($"rezepte/{id}");
+
+    private void OpenAddToListDialog()
+    {
+        _selectedRecipeForList = null;
+        _addToListDialogVisible = true;
+    }
+
+    private Task<IEnumerable<RecipeDto>> SearchRecipesForListAsync(string value, CancellationToken cancellationToken)
+    {
+        IEnumerable<RecipeDto> query = _recipes
+            .Where(r => !_selectedListId.HasValue || r.Lists is null || r.Lists.All(l => l.Id != _selectedListId.Value));
+
+        if (!string.IsNullOrWhiteSpace(value))
+        {
+            string term = value.Trim();
+            query = query.Where(r => r.Title.Contains(term, StringComparison.OrdinalIgnoreCase));
+        }
+
+        return Task.FromResult(query.OrderBy(r => r.Title).Take(25));
+    }
+
+    private async Task AddSelectedRecipeToListAsync()
+    {
+        if (!_selectedListId.HasValue || _selectedRecipeForList is null)
+        {
+            return;
+        }
+
+        await _recipeListService.AddRecipeToListAsync(_selectedListId.Value, _selectedRecipeForList.Id);
+        _addToListDialogVisible = false;
+        _snackbar.Add($"'{_selectedRecipeForList.Title}' zur Liste hinzugefügt!", Severity.Success);
+        await RefreshAllAsync();
+    }
+
+    private async Task RemoveFromSelectedListAsync(Guid recipeId)
+    {
+        if (!_selectedListId.HasValue)
+        {
+            return;
+        }
+
+        await _recipeListService.RemoveRecipeFromListAsync(_selectedListId.Value, recipeId);
+        _snackbar.Add("Rezept aus Liste entfernt.", Severity.Info);
+        await RefreshAllAsync();
+    }
+
+    private void OpenImportDialog()
+    {
+        _importUrl = string.Empty;
+        _importHtml = string.Empty;
+        _importDialogVisible = true;
+    }
+
+    private async Task PerformImportAsync()
+    {
+        _isImporting = true;
+        try
+        {
+            CreateRecipeDto imported;
+            string? sourceUrl = string.IsNullOrWhiteSpace(_importUrl) ? null : _importUrl.Trim();
+            if (!string.IsNullOrWhiteSpace(_importHtml))
+            {
+                imported = await _recipeImportService.ImportFromHtmlAsync(_importHtml, sourceUrl);
+            }
+            else if (!string.IsNullOrWhiteSpace(sourceUrl))
+            {
+                imported = await _recipeImportService.ImportFromUrlAsync(sourceUrl);
+            }
+            else
+            {
+                _snackbar.Add("Bitte geben Sie eine URL oder HTML-Code ein.", Severity.Warning);
+                return;
+            }
+
+            var created = await _recipeService.CreateAsync(imported);
+            _importDialogVisible = false;
+            _snackbar.Add($"Rezept '{created.Title}' erfolgreich importiert!", Severity.Success);
+            _navigationManager.NavigateTo($"rezepte/{created.Id}");
+        }
+        catch (Exception ex)
+        {
+            _snackbar.Add($"Fehler beim Importieren: {ex.Message}", Severity.Error);
+        }
+        finally
+        {
+            _isImporting = false;
+        }
+    }
+
+    private void OpenCreateDialog()
+    {
+        _recipeToEdit = null;
+        _editDialogVisible = true;
+    }
+
+    private void OpenEditDialog(RecipeDto recipe)
+    {
+        _recipeToEdit = recipe;
+        _editDialogVisible = true;
+    }
+
+    private async Task CookRecipeAsync(RecipeDto recipe)
+    {
+        try
+        {
+            var result = await _recipeService.CookRecipeAsync(recipe.Id, recipe.Servings);
+            foreach (var w in result.Warnings)
+            {
+                _snackbar.Add(w, Severity.Warning);
+            }
+
+            _snackbar.Add($"Guten Appetit! '{recipe.Title}' gekocht und Zutaten aus der Vorratskammer abgebucht.", Severity.Success);
+            await LoadRecipesAsync();
+        }
+        catch (Exception ex)
+        {
+            _snackbar.Add($"Fehler beim Kochen: {ex.Message}", Severity.Error);
+        }
+    }
+
+    private static string GetCategoryName(RecipeCategory cat) => cat switch
+    {
+        RecipeCategory.MainDish => "Hauptgericht",
+        RecipeCategory.Soup => "Suppe / Eintopf",
+        RecipeCategory.Salad => "Salat",
+        RecipeCategory.Breakfast => "Frühstück",
+        RecipeCategory.Dessert => "Dessert",
+        RecipeCategory.Snack => "Snack",
+        _ => "Allgemein"
+    };
+
+    private static string FormatDuration(int minutes)
+    {
+        if (minutes < 60)
+        {
+            return $"{minutes} Min.";
+        }
+
+        int hours = minutes / 60;
+        int rest = minutes % 60;
+        return rest == 0 ? $"{hours} Std." : $"{hours} Std. {rest} Min.";
+    }
+}

@@ -1,0 +1,520 @@
+@page "/familie"
+@inject IFamilyMemberService _familyMemberService
+@inject IFamilyGroupService _familyGroupService
+@inject ICalendarService _calendarService
+@inject NavigationManager _navigationManager
+@inject IJSRuntime _jsRuntime
+@inject ISnackbar _snackbar
+
+<PageTitle>Familienprofile - FamilyPlanner</PageTitle>
+
+<div class="d-flex justify-space-between align-center mb-4 flex-wrap gap-2">
+    <div>
+        <MudText Typo="Typo.h5" Style="font-weight: 700;">Familienmitglieder</MudText>
+        <MudText Typo="Typo.body2" Color="Color.Secondary">
+            Verwalten Sie die Profile Ihrer Familienmitglieder und deren individuelle Farbkodierungen.
+        </MudText>
+    </div>
+    <MudButton Variant="Variant.Filled" Color="Color.Success" StartIcon="@Icons.Material.Filled.PersonAdd"
+               OnClick="@OpenAddDialog">
+        Mitglied hinzufügen
+    </MudButton>
+</div>
+
+@if (_isLoading)
+{
+    <div class="d-flex justify-center pa-8">
+        <MudProgressCircular Color="Color.Success" Indeterminate="true" />
+    </div>
+}
+else
+{
+    @if (_group is not null)
+    {
+        <MudPaper Elevation="0" Class="pa-4 mb-5" Style="border: 1px solid var(--mud-palette-lines-default); border-radius: 16px;">
+            <div class="d-flex justify-space-between align-center flex-wrap gap-3 mb-3">
+                <div class="d-flex align-center gap-2">
+                    <MudIcon Icon="@Icons.Material.Filled.Group" Color="Color.Success" />
+                    <MudText Typo="Typo.h6" Style="font-weight: 700;">@_group.Name</MudText>
+                    <MudIconButton Icon="@Icons.Material.Filled.Edit" Size="Size.Small" OnClick="@OpenRenameGroupDialog" />
+                </div>
+                <div class="d-flex align-center gap-2">
+                    <MudTextField @bind-Value="@_inviteEmail" Placeholder="E-Mail-Adresse einladen..." Variant="Variant.Outlined"
+                                  Margin="Margin.Dense" Style="min-width: 240px;" />
+                    <MudButton Variant="Variant.Filled" Color="Color.Success" StartIcon="@Icons.Material.Filled.Send"
+                               OnClick="@CreateInvitationAsync">
+                        Einladen
+                    </MudButton>
+                </div>
+            </div>
+
+            @if (_group.Invitations.Count > 0)
+            {
+                <MudDivider Class="my-2" />
+                <MudText Typo="Typo.caption" Color="Color.Secondary" Class="d-block mb-2">
+                    Einladungen (über den Einladungslink kann das Familienmitglied ein eigenes Passwort festlegen):
+                </MudText>
+                <div class="d-flex flex-column gap-2">
+                    @foreach (var inv in _group.Invitations)
+                    {
+                        <div class="d-flex justify-space-between align-center pa-2"
+                             style="background-color: var(--mud-palette-background); border-radius: 10px;">
+                            <div class="d-flex align-center gap-2 flex-wrap">
+                                <MudIcon Icon="@(inv.IsAccepted ? Icons.Material.Filled.CheckCircle : Icons.Material.Filled.MailOutline)"
+                                         Color="@(inv.IsAccepted ? Color.Success : Color.Info)" Size="Size.Small" />
+                                <MudText Typo="Typo.body2">@inv.Email</MudText>
+                                <MudChip T="string" Size="Size.Small" Color="@(inv.IsAccepted ? Color.Success : Color.Default)" Variant="Variant.Outlined">
+                                    @(inv.IsAccepted ? "Angenommen" : $"Gültig bis {inv.ExpiresAt.ToLocalTime():dd.MM.yyyy}")
+                                </MudChip>
+                            </div>
+                            @if (!inv.IsAccepted)
+                            {
+                                <div class="d-flex align-center gap-1">
+                                    <MudButton Size="Size.Small" Variant="Variant.Text" Color="Color.Success"
+                                               StartIcon="@Icons.Material.Filled.ContentCopy"
+                                               OnClick="@(() => CopyInviteLinkAsync(inv.Token))">
+                                        Link kopieren
+                                    </MudButton>
+                                    <MudIconButton Icon="@Icons.Material.Filled.Close" Size="Size.Small" Color="Color.Error"
+                                                   OnClick="@(() => RevokeInvitationAsync(inv.Id))" />
+                                </div>
+                            }
+                        </div>
+                    }
+                </div>
+            }
+        </MudPaper>
+
+        <MudPaper Elevation="0" Class="pa-4 mb-5" Style="border: 1px solid var(--mud-palette-lines-default); border-radius: 16px;">
+            <div class="d-flex justify-space-between align-center flex-wrap gap-2 mb-3">
+                <div class="d-flex align-center gap-2">
+                    <MudIcon Icon="@Icons.Material.Filled.Schedule" Color="Color.Success" />
+                    <div>
+                        <MudText Typo="Typo.subtitle1" Style="font-weight: 700;">Essenszeiten &amp; Koch-Kalender</MudText>
+                        <MudText Typo="Typo.caption" Color="Color.Secondary">
+                            Für geplante Mahlzeiten wird automatisch ein Koch-Termin (Essenszeit minus Rezeptdauer) angelegt.
+                        </MudText>
+                    </div>
+                </div>
+                <MudButton Variant="Variant.Filled" Color="Color.Success" Size="Size.Small"
+                           StartIcon="@Icons.Material.Filled.Save"
+                           Disabled="@_isSavingMealSettings"
+                           OnClick="@SaveMealSettingsAsync">
+                    @(_isSavingMealSettings ? "Speichere..." : "Einstellungen speichern")
+                </MudButton>
+            </div>
+
+            <MudGrid>
+                <MudItem xs="12" sm="4" md="2">
+                    <MudTimePicker Label="Frühstück" @bind-Time="_breakfastTime" Variant="Variant.Outlined" Margin="Margin.Dense" />
+                </MudItem>
+                <MudItem xs="12" sm="4" md="2">
+                    <MudTimePicker Label="Mittagessen" @bind-Time="_lunchTime" Variant="Variant.Outlined" Margin="Margin.Dense" />
+                </MudItem>
+                <MudItem xs="12" sm="4" md="2">
+                    <MudTimePicker Label="Abendessen" @bind-Time="_dinnerTime" Variant="Variant.Outlined" Margin="Margin.Dense" />
+                </MudItem>
+                <MudItem xs="12" md="4">
+                    <MudSelect T="Guid?" Label="Extra Google Kalender für Koch-Termine (optional)"
+                               @bind-Value="_mealPlanCalendarId"
+                               Clearable="true"
+                               Placeholder="Kein Google Kalender (nur lokal)"
+                               Variant="Variant.Outlined" Margin="Margin.Dense">
+                        <MudSelectItem T="Guid?" Value="@((Guid?)null)">Kein Google Kalender (nur lokal)</MudSelectItem>
+                        @foreach (var cal in _linkedCalendars.Where(c => !c.IsReadOnly))
+                        {
+                            <MudSelectItem T="Guid?" Value="@((Guid?)cal.Id)">@cal.Name</MudSelectItem>
+                        }
+                    </MudSelect>
+                </MudItem>
+                <MudItem xs="12" md="2">
+                    <MudTextField @bind-Value="_postalCode" Label="PLZ (Angebote)" Placeholder="z. B. 44135"
+                                  Variant="Variant.Outlined" Margin="Margin.Dense" />
+                </MudItem>
+            </MudGrid>
+        </MudPaper>
+    }
+
+    <MudGrid>
+        @foreach (var member in _members)
+        {
+            <MudItem xs="12" sm="6" md="4">
+                <MudCard Elevation="0" Style="border: 1px solid var(--mud-palette-lines-default); border-radius: 16px;">
+                    <MudCardHeader>
+                        <CardHeaderAvatar>
+                            <MudAvatar Style="@($"background-color: {member.ColorHex}; color: white; width: 48px; height: 48px; font-weight: 700;")">
+                                @member.Name.Substring(0, 1).ToUpper()
+                            </MudAvatar>
+                        </CardHeaderAvatar>
+                        <CardHeaderContent>
+                            <MudText Typo="Typo.h6" Style="font-weight: 700;">@member.Name</MudText>
+                            <div class="d-flex align-center gap-1 flex-wrap mt-1">
+                                <MudChip T="string" Size="Size.Small" Variant="Variant.Outlined"
+                                         Style="@($"color: {member.ColorHex}; border-color: {member.ColorHex};")">
+                                    @member.Role
+                                </MudChip>
+                                @if (member.IsStudent)
+                                {
+                                    <MudChip T="string" Size="Size.Small" Variant="Variant.Filled" Color="Color.Info"
+                                             Icon="@Icons.Material.Filled.School">
+                                        Schüler
+                                    </MudChip>
+                                }
+                            </div>
+                        </CardHeaderContent>
+                        <CardHeaderActions>
+                            @if (!string.IsNullOrWhiteSpace(member.Email))
+                            {
+                                <MudTooltip Text="Einladungslink erstellen & kopieren">
+                                    <MudIconButton Icon="@Icons.Material.Filled.Link" Size="Size.Small" Color="Color.Success"
+                                                   OnClick="@(() => InviteAndCopyMemberLinkAsync(member.Email!))" />
+                                </MudTooltip>
+                            }
+                            <MudTooltip Text="Profil bearbeiten">
+                                <MudIconButton Icon="@Icons.Material.Filled.Edit" Size="Size.Small" Color="Color.Default"
+                                               OnClick="@(() => OpenEditDialog(member))" />
+                            </MudTooltip>
+                        </CardHeaderActions>
+                    </MudCardHeader>
+
+                    <MudCardContent Class="pt-0">
+                        @if (!string.IsNullOrWhiteSpace(member.Email))
+                        {
+                            <div class="d-flex align-center gap-2 mb-1 text-secondary" style="font-size: 13px;">
+                                <MudIcon Icon="@Icons.Material.Filled.Email" Size="Size.Small" />
+                                <span>@member.Email</span>
+                            </div>
+                        }
+
+                        @if (member.BirthDate.HasValue)
+                        {
+                            <div class="d-flex align-center gap-2 text-secondary" style="font-size: 13px;">
+                                <MudIcon Icon="@Icons.Material.Filled.Cake" Size="Size.Small" />
+                                <span>Geburtstag: @member.BirthDate.Value.ToString("dd.MM.yyyy")</span>
+                            </div>
+                        }
+                    </MudCardContent>
+                </MudCard>
+            </MudItem>
+        }
+    </MudGrid>
+}
+
+<!-- Dialog: Mitglied hinzufügen / bearbeiten -->
+<MudDialog @bind-Visible="@_dialogVisible" Options="@_dialogOptions">
+    <TitleContent>
+        <MudText Typo="Typo.h6">@(_editingMemberId is null ? "Neues Familienmitglied anlegen" : "Familienmitglied bearbeiten")</MudText>
+    </TitleContent>
+    <DialogContent>
+        <MudTextField @bind-Value="@_newName" Label="Name" Required="true" Variant="Variant.Outlined" Class="mb-3" />
+        <MudSelect T="string" @bind-Value="@_newRole" Label="Rolle" Required="true" Variant="Variant.Outlined" Class="mb-3">
+            <MudSelectItem Value="@("Vater")">Vater</MudSelectItem>
+            <MudSelectItem Value="@("Mutter")">Mutter</MudSelectItem>
+            <MudSelectItem Value="@("Kind")">Kind</MudSelectItem>
+        </MudSelect>
+        <MudSwitch T="bool" @bind-Value="@_newIsStudent" Label="Schüler (Stundenplan aktivieren)" Color="Color.Success" Class="mb-3" />
+        <MudTextField @bind-Value="@_newEmail" Label="E-Mail-Adresse (optional)" Variant="Variant.Outlined" Class="mb-3" />
+        <MudDatePicker @bind-Date="@_newBirthDate" Label="Geburtsdatum (optional)" Variant="Variant.Outlined" Class="mb-3" />
+
+        <MudSelect T="string" @bind-Value="@_newColorHex" Label="Profilfarbe" Variant="Variant.Outlined">
+            <MudSelectItem Value="@("#4CAF50")">Grün (#4CAF50)</MudSelectItem>
+            <MudSelectItem Value="@("#2196F3")">Blau (#2196F3)</MudSelectItem>
+            <MudSelectItem Value="@("#E91E63")">Pink (#E91E63)</MudSelectItem>
+            <MudSelectItem Value="@("#FF9800")">Orange (#FF9800)</MudSelectItem>
+            <MudSelectItem Value="@("#9C27B0")">Lila (#9C27B0)</MudSelectItem>
+            <MudSelectItem Value="@("#00BCD4")">Türkis (#00BCD4)</MudSelectItem>
+            <MudSelectItem Value="@("#F44336")">Rot (#F44336)</MudSelectItem>
+        </MudSelect>
+    </DialogContent>
+    <DialogActions>
+        @if (_editingMemberId is not null)
+        {
+            <MudButton Color="Color.Error" Variant="Variant.Text" StartIcon="@Icons.Material.Filled.Delete"
+                       OnClick="@(() => _deleteConfirmVisible = true)">
+                Löschen
+            </MudButton>
+            <MudSpacer />
+        }
+        <MudButton OnClick="@(() => _dialogVisible = false)">Abbrechen</MudButton>
+        <MudButton Color="Color.Success" Variant="Variant.Filled" OnClick="@SaveMemberAsync">Speichern</MudButton>
+    </DialogActions>
+</MudDialog>
+
+<!-- Dialog: Lösch-Bestätigung -->
+<MudDialog @bind-Visible="@_deleteConfirmVisible" Options="@_confirmDialogOptions">
+    <TitleContent>
+        <MudText Typo="Typo.h6">Familienmitglied löschen?</MudText>
+    </TitleContent>
+    <DialogContent>
+        <MudText Typo="Typo.body1">
+            Möchten Sie das Profil von <strong>@_newName</strong> wirklich löschen?
+        </MudText>
+    </DialogContent>
+    <DialogActions>
+        <MudButton OnClick="@(() => _deleteConfirmVisible = false)">Abbrechen</MudButton>
+        <MudButton Color="Color.Error" Variant="Variant.Filled" OnClick="@ConfirmDeleteMemberAsync">Löschen</MudButton>
+    </DialogActions>
+</MudDialog>
+
+<!-- Dialog: Familiengruppe umbenennen -->
+<MudDialog @bind-Visible="@_renameGroupVisible" Options="@_confirmDialogOptions">
+    <TitleContent>
+        <MudText Typo="Typo.h6">Familiengruppe umbenennen</MudText>
+    </TitleContent>
+    <DialogContent>
+        <MudTextField @bind-Value="@_renameGroupName" Label="Gruppenname" Required="true" Variant="Variant.Outlined" />
+    </DialogContent>
+    <DialogActions>
+        <MudButton OnClick="@(() => _renameGroupVisible = false)">Abbrechen</MudButton>
+        <MudButton Color="Color.Success" Variant="Variant.Filled" OnClick="@RenameGroupAsync">Speichern</MudButton>
+    </DialogActions>
+</MudDialog>
+
+@code {
+    private List<FamilyMemberDto> _members = [];
+    private FamilyGroupDto? _group;
+    private List<LinkedCalendarDto> _linkedCalendars = [];
+    private bool _isLoading = true;
+    private string _inviteEmail = string.Empty;
+    private bool _renameGroupVisible = false;
+    private string _renameGroupName = string.Empty;
+
+    // Essenszeiten & Koch-Kalender
+    private TimeSpan? _breakfastTime = new(8, 0, 0);
+    private TimeSpan? _lunchTime = new(12, 0, 0);
+    private TimeSpan? _dinnerTime = new(18, 0, 0);
+    private Guid? _mealPlanCalendarId;
+    private string? _postalCode;
+    private bool _isSavingMealSettings = false;
+
+    // Dialog (Anlegen / Bearbeiten)
+    private bool _dialogVisible = false;
+    private bool _deleteConfirmVisible = false;
+    private DialogOptions _dialogOptions = new() { MaxWidth = MaxWidth.Small, FullWidth = true };
+    private DialogOptions _confirmDialogOptions = new() { MaxWidth = MaxWidth.ExtraSmall, FullWidth = true };
+    private Guid? _editingMemberId;
+    private string _editingMemberIcon = "Face";
+    private bool _editingMemberIsActive = true;
+    private string _newName = string.Empty;
+    private string _newRole = "Kind";
+    private bool _newIsStudent = false;
+    private string _newEmail = string.Empty;
+    private string _newGoogleCalendarId = string.Empty;
+    private DateTime? _newBirthDate = null;
+    private string _newColorHex = "#4CAF50";
+
+    protected override async Task OnInitializedAsync()
+    {
+        await LoadMembersAsync();
+    }
+
+    private async Task LoadMembersAsync()
+    {
+        _isLoading = true;
+        try
+        {
+            _group = await _familyGroupService.GetCurrentGroupAsync();
+            _members = await _familyMemberService.GetAllAsync();
+            _linkedCalendars = await _calendarService.GetLinkedCalendarsAsync();
+
+            if (_group is not null)
+            {
+                _breakfastTime = _group.BreakfastTime == TimeSpan.Zero ? new TimeSpan(8, 0, 0) : _group.BreakfastTime;
+                _lunchTime = _group.LunchTime == TimeSpan.Zero ? new TimeSpan(12, 0, 0) : _group.LunchTime;
+                _dinnerTime = _group.DinnerTime == TimeSpan.Zero ? new TimeSpan(18, 0, 0) : _group.DinnerTime;
+                _mealPlanCalendarId = _group.MealPlanCalendarId;
+                _postalCode = _group.PostalCode;
+            }
+        }
+        finally
+        {
+            _isLoading = false;
+        }
+    }
+
+    private void OpenRenameGroupDialog()
+    {
+        _renameGroupName = _group?.Name ?? string.Empty;
+        _renameGroupVisible = true;
+    }
+
+    private async Task RenameGroupAsync()
+    {
+        if (string.IsNullOrWhiteSpace(_renameGroupName))
+        {
+            return;
+        }
+
+        _group = await _familyGroupService.RenameGroupAsync(_renameGroupName.Trim());
+        _renameGroupVisible = false;
+        _snackbar.Add("Gruppenname aktualisiert.", Severity.Success);
+    }
+
+    private async Task SaveMealSettingsAsync()
+    {
+        _isSavingMealSettings = true;
+        try
+        {
+            UpdateMealSettingsDto dto = new(
+                _breakfastTime ?? new TimeSpan(8, 0, 0),
+                _lunchTime ?? new TimeSpan(12, 0, 0),
+                _dinnerTime ?? new TimeSpan(18, 0, 0),
+                _mealPlanCalendarId,
+                _postalCode);
+
+            _group = await _familyGroupService.UpdateMealSettingsAsync(dto);
+            _snackbar.Add("Essenszeiten & Koch-Kalender gespeichert.", Severity.Success);
+        }
+        catch (Exception ex)
+        {
+            _snackbar.Add($"Fehler beim Speichern: {ex.Message}", Severity.Error);
+        }
+        finally
+        {
+            _isSavingMealSettings = false;
+        }
+    }
+
+    private async Task CreateInvitationAsync()
+    {
+        if (string.IsNullOrWhiteSpace(_inviteEmail) || !_inviteEmail.Contains('@'))
+        {
+            _snackbar.Add("Bitte geben Sie eine gültige E-Mail-Adresse ein.", Severity.Warning);
+            return;
+        }
+
+        await _familyGroupService.CreateInvitationAsync(_inviteEmail.Trim());
+        _inviteEmail = string.Empty;
+        _group = await _familyGroupService.GetCurrentGroupAsync();
+        _snackbar.Add("Einladung erstellt!", Severity.Success);
+    }
+
+    private async Task CopyInviteLinkAsync(string token)
+    {
+        string url = $"{_navigationManager.BaseUri.TrimEnd('/')}/einladung?token={Uri.EscapeDataString(token)}";
+        try
+        {
+            await _jsRuntime.InvokeVoidAsync("navigator.clipboard.writeText", url);
+            _snackbar.Add("Einladungslink in die Zwischenablage kopiert!", Severity.Success);
+        }
+        catch
+        {
+            _snackbar.Add($"Einladungslink erstellt: {url}", Severity.Info);
+        }
+    }
+
+    private async Task InviteAndCopyMemberLinkAsync(string email)
+    {
+        try
+        {
+            var inv = await _familyGroupService.CreateInvitationAsync(email);
+            _group = await _familyGroupService.GetCurrentGroupAsync();
+            StateHasChanged();
+            await CopyInviteLinkAsync(inv.Token);
+        }
+        catch (Exception ex)
+        {
+            _snackbar.Add($"Einladungslink konnte nicht erstellt werden: {ex.Message}", Severity.Error);
+        }
+    }
+
+    private async Task RevokeInvitationAsync(Guid invitationId)
+    {
+        await _familyGroupService.RevokeInvitationAsync(invitationId);
+        _group = await _familyGroupService.GetCurrentGroupAsync();
+        _snackbar.Add("Einladung zurückgezogen.", Severity.Info);
+    }
+
+    private void OpenAddDialog()
+    {
+        _editingMemberId = null;
+        _editingMemberIcon = "Face";
+        _editingMemberIsActive = true;
+        _newName = string.Empty;
+        _newRole = "Kind";
+        _newIsStudent = false;
+        _newEmail = string.Empty;
+        _newGoogleCalendarId = string.Empty;
+        _newBirthDate = null;
+        _newColorHex = "#4CAF50";
+        _dialogVisible = true;
+    }
+
+    private void OpenEditDialog(FamilyMemberDto member)
+    {
+        _editingMemberId = member.Id;
+        _editingMemberIcon = string.IsNullOrWhiteSpace(member.Icon) ? "Face" : member.Icon;
+        _editingMemberIsActive = member.IsActive;
+        _newName = member.Name;
+        _newRole = member.Role is "Vater" or "Mutter" or "Kind" ? member.Role : "Kind";
+        _newIsStudent = member.IsStudent || member.Role.Contains("Schüler", StringComparison.OrdinalIgnoreCase);
+        _newEmail = member.Email ?? string.Empty;
+        _newGoogleCalendarId = member.GoogleCalendarId ?? string.Empty;
+        _newBirthDate = member.BirthDate;
+        _newColorHex = member.ColorHex;
+        _dialogVisible = true;
+    }
+
+    private async Task SaveMemberAsync()
+    {
+        if (string.IsNullOrWhiteSpace(_newName))
+        {
+            _snackbar.Add("Bitte geben Sie einen Namen an.", Severity.Warning);
+            return;
+        }
+
+        string? email = string.IsNullOrWhiteSpace(_newEmail) ? null : _newEmail.Trim();
+        string? googleCalendarId = string.IsNullOrWhiteSpace(_newGoogleCalendarId) ? null : _newGoogleCalendarId.Trim();
+
+        if (_editingMemberId is null)
+        {
+            CreateFamilyMemberDto dto = new(
+                _newName.Trim(),
+                _newRole.Trim(),
+                _newColorHex,
+                _editingMemberIcon,
+                email,
+                googleCalendarId,
+                _newBirthDate,
+                _newIsStudent
+            );
+
+            await _familyMemberService.CreateAsync(dto);
+            _snackbar.Add($"Familienmitglied '{_newName}' erfolgreich angelegt!", Severity.Success);
+        }
+        else
+        {
+            UpdateFamilyMemberDto dto = new(
+                _newName.Trim(),
+                _newRole.Trim(),
+                _newColorHex,
+                _editingMemberIcon,
+                email,
+                googleCalendarId,
+                _newBirthDate,
+                _editingMemberIsActive,
+                _newIsStudent
+            );
+
+            await _familyMemberService.UpdateAsync(_editingMemberId.Value, dto);
+            _snackbar.Add($"Familienmitglied '{_newName}' aktualisiert!", Severity.Success);
+        }
+
+        _dialogVisible = false;
+        await LoadMembersAsync();
+    }
+
+    private async Task ConfirmDeleteMemberAsync()
+    {
+        if (_editingMemberId is null)
+        {
+            return;
+        }
+
+        await _familyMemberService.DeleteAsync(_editingMemberId.Value);
+        _deleteConfirmVisible = false;
+        _dialogVisible = false;
+        _snackbar.Add($"Familienmitglied '{_newName}' gelöscht.", Severity.Info);
+        await LoadMembersAsync();
+    }
+}

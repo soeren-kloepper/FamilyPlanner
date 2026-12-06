@@ -1,0 +1,146 @@
+@page "/einladung"
+@layout MainLayout
+@attribute [AllowAnonymous]
+@inject ClientAuthService _authService
+@inject NavigationManager _navigationManager
+
+<PageTitle>Einladung annehmen - FamilyPlanner</PageTitle>
+
+<div class="d-flex justify-center align-center" style="min-height: 70vh;">
+    <MudPaper Elevation="0" Class="pa-8" Style="max-width: 460px; width: 100%; border: 1px solid var(--mud-palette-lines-default); border-radius: 20px;">
+        <div class="text-center mb-6">
+            <div style="background: linear-gradient(135deg, #4CAF50, #2E7D32); border-radius: 16px; width: 56px; height: 56px; display: inline-flex; align-items: center; justify-content: center; box-shadow: 0 4px 15px rgba(76,175,80,0.3);" class="mb-3">
+                <MudIcon Icon="@Icons.Material.Filled.GroupAdd" Style="color: white; font-size: 32px;" />
+            </div>
+            <MudText Typo="Typo.h5" Style="font-weight: 700;">Einladung annehmen</MudText>
+            <MudText Typo="Typo.body2" Color="Color.Secondary">
+                Legen Sie Ihr persönliches Passwort für FamilyPlanner fest
+            </MudText>
+        </div>
+
+        @if (_isLoading)
+        {
+            <div class="d-flex justify-center pa-6">
+                <MudProgressCircular Color="Color.Success" Indeterminate="true" />
+            </div>
+        }
+        else if (_invitationInfo is null || !_invitationInfo.IsValid)
+        {
+            <MudAlert Severity="Severity.Error" Class="mb-4" Variant="Variant.Filled" Elevation="0">
+                Dieser Einladungslink ist ungültig oder abgelaufen. Bitte lassen Sie sich in der Familienverwaltung einen neuen Link erstellen.
+            </MudAlert>
+            <MudButton Href="/anmelden" Variant="Variant.Outlined" Color="Color.Success" FullWidth="true">
+                Zur Anmeldung
+            </MudButton>
+        }
+        else
+        {
+            <MudAlert Severity="Severity.Info" Class="mb-4" Variant="Variant.Outlined">
+                Sie wurden zur Familiengruppe <strong>@_invitationInfo.FamilyGroupName</strong> eingeladen
+                (<code>@_invitationInfo.Email</code>).
+            </MudAlert>
+
+            @if (!string.IsNullOrWhiteSpace(_errorMessage))
+            {
+                <MudAlert Severity="Severity.Error" Class="mb-4" Variant="Variant.Filled" Elevation="0">
+                    @_errorMessage
+                </MudAlert>
+            }
+
+            <MudTextField @bind-Value="@_firstName" Label="Vorname" Required="true" Variant="Variant.Outlined" Class="mb-3" />
+            <MudTextField @bind-Value="@_lastName" Label="Nachname (optional)" Variant="Variant.Outlined" Class="mb-3" />
+            <MudTextField @bind-Value="@_password" Label="Passwort (mind. 6 Zeichen)" InputType="InputType.Password"
+                          Required="true" Variant="Variant.Outlined" Class="mb-3" />
+            <MudTextField @bind-Value="@_confirmPassword" Label="Passwort bestätigen" InputType="InputType.Password"
+                          Required="true" Variant="Variant.Outlined" Class="mb-4" />
+
+            <MudButton Variant="Variant.Filled" Color="Color.Success" FullWidth="true" Size="Size.Large"
+                       Disabled="@_isSubmitting" OnClick="@AcceptAsync"
+                       Style="border-radius: 12px; font-weight: 600; padding: 12px;">
+                @(_isSubmitting ? "Konto wird eingerichtet..." : "Passwort festlegen & anmelden")
+            </MudButton>
+        }
+    </MudPaper>
+</div>
+
+@code {
+    [SupplyParameterFromQuery(Name = "token")]
+    private string? Token { get; set; }
+
+    private InvitationInfoDto? _invitationInfo;
+    private bool _isLoading = true;
+    private bool _isSubmitting = false;
+    private string _firstName = string.Empty;
+    private string _lastName = string.Empty;
+    private string _password = string.Empty;
+    private string _confirmPassword = string.Empty;
+    private string? _errorMessage;
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (string.IsNullOrWhiteSpace(Token))
+        {
+            _isLoading = false;
+            return;
+        }
+
+        try
+        {
+            _invitationInfo = await _authService.GetInvitationInfoAsync(Token);
+            if (_invitationInfo.IsValid)
+            {
+                _firstName = _invitationInfo.MemberName ?? _invitationInfo.Email?.Split('@')[0] ?? string.Empty;
+            }
+        }
+        finally
+        {
+            _isLoading = false;
+        }
+    }
+
+    private async Task AcceptAsync()
+    {
+        _errorMessage = null;
+
+        if (string.IsNullOrWhiteSpace(_firstName))
+        {
+            _errorMessage = "Bitte geben Sie Ihren Vornamen ein.";
+            return;
+        }
+
+        if (string.IsNullOrWhiteSpace(_password) || _password.Length < 6)
+        {
+            _errorMessage = "Das Passwort muss mindestens 6 Zeichen lang sein.";
+            return;
+        }
+
+        if (_password != _confirmPassword)
+        {
+            _errorMessage = "Die beiden Passwörter stimmen nicht überein.";
+            return;
+        }
+
+        _isSubmitting = true;
+        try
+        {
+            (bool success, string? error) = await _authService.AcceptInvitationAsync(
+                Token!,
+                _password,
+                _firstName.Trim(),
+                string.IsNullOrWhiteSpace(_lastName) ? null : _lastName.Trim());
+
+            if (success)
+            {
+                _navigationManager.NavigateTo("/");
+            }
+            else
+            {
+                _errorMessage = error ?? "Einladung konnte nicht angenommen werden.";
+            }
+        }
+        finally
+        {
+            _isSubmitting = false;
+        }
+    }
+}

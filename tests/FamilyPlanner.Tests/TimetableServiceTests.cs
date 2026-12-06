@@ -14,7 +14,7 @@ public sealed class TimetableServiceTests
     public TimetableServiceTests()
     {
         _db = TestDbContextFactory.Create();
-        _timetableService = new TimetableService(_db, NullLogger<TimetableService>.Instance);
+        _timetableService = new TimetableService(_db, TestCurrentUserContext.Default, NullLogger<TimetableService>.Instance);
     }
 
     [Fact]
@@ -24,7 +24,8 @@ public sealed class TimetableServiceTests
         var member = new FamilyMember
         {
             Id = Guid.NewGuid(),
-            Name = "Leon Klöpper",
+            FamilyGroupId = TestCurrentUserContext.DefaultGroupId,
+            Name = "Leon Muster",
             ColorHex = "#4CAF50"
         };
         _db.FamilyMembers.Add(member);
@@ -49,7 +50,7 @@ public sealed class TimetableServiceTests
         // Assert
         Assert.NotNull(created);
         Assert.Equal("Mathematik", created.Subject);
-        Assert.Equal("Leon Klöpper", created.FamilyMemberName);
+        Assert.Equal("Leon Muster", created.FamilyMemberName);
         Assert.Equal(DayOfWeek.Monday, created.DayOfWeek);
         Assert.Equal(1, created.PeriodNumber);
 

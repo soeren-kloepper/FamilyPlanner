@@ -1,0 +1,978 @@
+@page "/essensplanung"
+@using System.Globalization
+@using FamilyPlanner.Shared.Helpers
+@inject IMealPlanningService _mealPlanningService
+@inject IRecipeService _recipeService
+@inject IRecipeListService _recipeListService
+@inject IFamilyMemberService _familyMemberService
+@inject ISnackbar _snackbar
+
+<PageTitle>Essensplanung - FamilyPlanner</PageTitle>
+
+<div class="d-flex justify-space-between align-center mb-4 flex-wrap gap-2">
+    <div>
+        <MudText Typo="Typo.h5" Style="font-weight: 700;">Wochen-Essensplanung</MudText>
+        <MudText Typo="Typo.body2" Color="Color.Secondary">
+            Wöchentlicher Mahlzeitenplan mit intelligenter, gewichteter Zufallsauswahl (länger nicht gekochte Gerichte werden bevorzugt).
+        </MudText>
+    </div>
+    <div class="d-flex gap-2">
+        <MudButton Variant="Variant.Filled" Color="Color.Success" StartIcon="@Icons.Material.Filled.AutoAwesome"
+                   OnClick="@OpenGenerateDialog">
+            Wochenplan per Zufall generieren
+        </MudButton>
+    </div>
+</div>
+
+<!-- Wochen-Auswahl Navigation -->
+<MudPaper Elevation="0" Class="pa-3 mb-4 d-flex justify-space-between align-center flex-wrap gap-2" Style="border: 1px solid var(--mud-palette-lines-default); border-radius: 16px;">
+    <div class="d-flex align-center gap-2">
+        <MudIconButton Icon="@Icons.Material.Filled.ChevronLeft" OnClick="@PreviousWeek" />
+        <MudText Typo="Typo.h6" Style="font-weight: 600;">
+            Kalenderwoche @_currentWeek / @_currentYear
+        </MudText>
+        <MudIconButton Icon="@Icons.Material.Filled.ChevronRight" OnClick="@NextWeek" />
+        <MudButton Size="Size.Small" Variant="Variant.Outlined" Color="Color.Default" OnClick="@GoToCurrentWeek">
+            Aktuelle Woche
+        </MudButton>
+        <MudButton Size="Size.Small" Variant="Variant.Outlined" Color="Color.Success" OnClick="@GoToNextWeek">
+            Nächste Woche
+        </MudButton>
+    </div>
+
+    @if (_currentPlan is not null)
+    {
+        <div class="d-flex align-center gap-3 flex-wrap">
+            <MudText Typo="Typo.caption" Color="Color.Secondary">
+                @_currentPlan.StartDate.ToString("dd.MM.") - @_currentPlan.EndDate.ToString("dd.MM.yyyy")
+                &bull; @_currentPlan.Items.Count Mahlzeiten geplant
+            </MudText>
+            @if (_currentPlan.Items.Any(i => !i.IsCooked && i.RecipeId.HasValue))
+            {
+                <MudButton Size="Size.Small" Variant="Variant.Outlined" Color="Color.Success"
+                           StartIcon="@Icons.Material.Filled.AddShoppingCart"
+                           Disabled="@_isLoadingShoppingPreview"
+                           OnClick="@OpenShoppingPreviewDialogAsync">
+                    @(_isLoadingShoppingPreview ? "Prüfe Vorrat..." : "Fehlende Zutaten auf Einkaufsliste")
+                </MudButton>
+            }
+        </div>
+    }
+</MudPaper>
+
+@if (_isLoading)
+{
+    <div class="d-flex justify-center pa-8">
+        <MudProgressCircular Color="Color.Success" Indeterminate="true" />
+    </div>
+}
+else
+{
+    DateTime weekMonday = _currentPlan?.StartDate ?? ISOWeek.ToDateTime(_currentYear, _currentWeek, DayOfWeek.Monday);
+    DateTime today = DateTime.Today;
+
+    <div class="week-kanban-container">
+        @foreach (var day in GetDaysOfWeekList())
+        {
+            DateTime colDate = weekMonday.AddDays(((int)day - (int)DayOfWeek.Monday + 7) % 7);
+            bool isToday = colDate.Date == today;
+            var dayItems = _currentPlan?.Items.Where(i => i.DayOfWeek == day).ToList() ?? [];
+
+            <div class="week-kanban-column @(isToday ? "week-kanban-column-today" : "")">
+                <div class="week-kanban-header">
+                    <div class="d-flex align-center gap-2">
+                        <span style="font-size: 0.75rem; font-weight: 700; color: var(--mud-palette-text-secondary);">
+                            @GetGermanShortDayName(day)
+                        </span>
+                        <span style="@(isToday ? "display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; border-radius: 50%; background-color: #4caf50; color: white; font-size: 0.82rem; font-weight: 700;" : "font-size: 0.92rem; font-weight: 700;")">
+                            @colDate.Day
+                        </span>
+                    </div>
+                    <MudText Typo="Typo.caption" Color="Color.Secondary">
+                        @colDate.ToString("dd.MM.")
+                    </MudText>
+                </div>
+
+                @if (_familyMembers.Any(m => m.IsActive))
+                {
+                    var activeMembers = _familyMembers.Where(m => m.IsActive).ToList();
+                    int attendingCount = GetAttendingCountForDay(day);
+                    <div class="d-flex flex-wrap align-center gap-1 pb-2 mb-1" style="border-bottom: 1px solid rgba(255,255,255,0.06);">
+                        @foreach (var member in activeMembers)
+                        {
+                            bool isAttending = IsMemberAttendingDay(day, member.Id);
+                            <button type="button"
+                                    title="@(isAttending ? $"{member.Name} isst mit (klicken zum Abwählen)" : $"{member.Name} isst nicht mit (klicken zum Anwählen)")"
+                                    @onclick="@(() => ToggleDayParticipationAsync(day, member.Id))"
+                                    style="@($"border: 1px solid {(isAttending ? member.ColorHex : "rgba(255,255,255,0.18)")}; background-color: {(isAttending ? member.ColorHex : "transparent")}; color: {(isAttending ? "#ffffff" : "var(--mud-palette-text-disabled)")}; border-radius: 999px; padding: 1px 7px; font-size: 0.68rem; font-weight: 600; cursor: pointer; opacity: {(isAttending ? "1" : "0.55")}; text-decoration: {(isAttending ? "none" : "line-through")}; line-height: 1.4;")">
+                                @member.Name
+                            </button>
+                        }
+                        <span style="font-size: 0.68rem; color: var(--mud-palette-text-secondary); margin-left: auto;">
+                            @attendingCount P.
+                        </span>
+                    </div>
+                }
+
+                <div class="week-kanban-events">
+                    @foreach (var mealType in GetKanbanMealTypes(dayItems))
+                    {
+                        var slotItems = dayItems.Where(i => i.MealType == mealType).ToList();
+                        bool isDropTarget = _draggingItemId.HasValue && _dragOverDay == day && _dragOverMealType == mealType;
+
+                        <div class="meal-kanban-slot @(isDropTarget ? "meal-kanban-slot-active" : "")"
+                             ondragover="event.preventDefault();"
+                             @ondragenter="@(() => OnDragEnter(day, mealType))"
+                             @ondrop="@(() => HandleDropOnSlotAsync(day, colDate, mealType))">
+                            <div class="d-flex justify-space-between align-center">
+                                <span class="meal-kanban-slot-title">@GetMealTypeName(mealType)</span>
+                                <MudIconButton Icon="@Icons.Material.Filled.Add" Size="Size.Small"
+                                               Style="padding: 2px;"
+                                               title="Mahlzeit hinzufügen"
+                                               OnClick="@(() => OpenAddMealDialogAsync(day, colDate, mealType))" />
+                            </div>
+
+                            @if (slotItems.Count == 0)
+                            {
+                                <div class="meal-kanban-empty">Keine Mahlzeit</div>
+                            }
+                            else
+                            {
+                                @foreach (var item in slotItems)
+                                {
+                                    <div class="week-kanban-card meal-kanban-card @(item.IsCooked ? "meal-kanban-card-cooked" : "") @(_draggingItemId == item.Id ? "meal-kanban-card-dragging" : "")"
+                                         draggable="true"
+                                         @ondragstart="@(() => OnDragStart(item.Id))"
+                                         @ondragend="@OnDragEnd">
+                                        <div class="d-flex justify-space-between align-start gap-1">
+                                            <div style="min-width: 0; flex: 1;">
+                                                @if (item.RecipeId.HasValue)
+                                                {
+                                                    <a href="@($"/rezepte/{item.RecipeId.Value}")"
+                                                       draggable="false"
+                                                       style="color: inherit; text-decoration: none; display: block; cursor: pointer;">
+                                                        <div class="meal-kanban-card-title" style="text-decoration: underline; text-decoration-color: rgba(129, 199, 132, 0.45); text-underline-offset: 2px;">
+                                                            @(string.IsNullOrWhiteSpace(item.CustomTitle) ? item.RecipeTitle : item.CustomTitle)
+                                                        </div>
+                                                        <div class="meal-kanban-card-meta">
+                                                            @item.Servings Port.@(item.IsCooked ? " · Gekocht" : "")
+                                                        </div>
+                                                    </a>
+                                                }
+                                                else
+                                                {
+                                                    <div class="meal-kanban-card-title">
+                                                        @(string.IsNullOrWhiteSpace(item.CustomTitle) ? item.RecipeTitle : item.CustomTitle)
+                                                    </div>
+                                                    <div class="meal-kanban-card-meta">
+                                                        @item.Servings Port.@(item.IsCooked ? " · Gekocht" : "")
+                                                    </div>
+                                                }
+                                            </div>
+                                            <MudMenu Icon="@Icons.Material.Filled.MoreVert" Size="Size.Small" Dense="true"
+                                                     AnchorOrigin="Origin.BottomRight" TransformOrigin="Origin.TopRight">
+                                                @if (!item.IsCooked && item.RecipeId.HasValue)
+                                                {
+                                                    <MudMenuItem Icon="@Icons.Material.Filled.SoupKitchen" IconColor="Color.Success"
+                                                                 OnClick="@(() => CookPlanItemAsync(item.Id))">Kochen</MudMenuItem>
+                                                }
+                                                <MudMenuItem Icon="@Icons.Material.Filled.DriveFileMove"
+                                                             OnClick="@(() => OpenMoveMealDialog(item))">Verschieben</MudMenuItem>
+                                                <MudMenuItem Icon="@Icons.Material.Filled.Delete" IconColor="Color.Error"
+                                                             OnClick="@(() => RemovePlanItemAsync(item.Id))">Entfernen</MudMenuItem>
+                                            </MudMenu>
+                                        </div>
+                                    </div>
+                                }
+                            }
+                        </div>
+                    }
+                </div>
+            </div>
+        }
+    </div>
+}
+
+<!-- Dialog: Essensplan automatisch per Zufall generieren -->
+<MudDialog @bind-Visible="@_generateDialogVisible" Options="@_dialogOptions">
+    <TitleContent>
+        <div class="d-flex align-center gap-2">
+            <MudIcon Icon="@Icons.Material.Filled.AutoAwesome" Color="Color.Success" />
+            <MudText Typo="Typo.h6">Essensplan automatisch berechnen</MudText>
+        </div>
+    </TitleContent>
+    <DialogContent>
+        <MudAlert Severity="Severity.Info" Class="mb-4" Variant="Variant.Filled" Elevation="0">
+            <strong>Gewichtete Zufallsauswahl:</strong> Rezepte, die am längsten nicht gekocht wurden (oder noch nie),
+            erhalten die höchste Wahrscheinlichkeit.
+        </MudAlert>
+
+        <div class="d-flex gap-3 mb-3">
+            <MudNumericField @bind-Value="@_genYear" Label="Jahr" Variant="Variant.Outlined" />
+            <MudNumericField @bind-Value="@_genWeek" Label="Kalenderwoche" Min="1" Max="53" Variant="Variant.Outlined" />
+        </div>
+
+        <MudSelect T="MealType" @bind-Value="@_genMealType" Label="Mahlzeit" Variant="Variant.Outlined" Class="mb-3">
+            <MudSelectItem Value="@MealType.Breakfast">Frühstück</MudSelectItem>
+            <MudSelectItem Value="@MealType.Lunch">Mittagessen</MudSelectItem>
+            <MudSelectItem Value="@MealType.Dinner">Abendbrot</MudSelectItem>
+        </MudSelect>
+
+        @{
+            var matchingLists = GetListsForMealType(_genMealType);
+        }
+        @if (matchingLists.Count > 0)
+        {
+            <div class="mb-3">
+                <MudText Typo="Typo.caption" Color="Color.Secondary" Class="d-block mb-1">
+                    Aktive Rezeptlisten für @GetMealTypeName(_genMealType):
+                </MudText>
+                <div class="d-flex flex-wrap gap-1">
+                    @foreach (var list in matchingLists)
+                    {
+                        <MudChip T="string" Size="Size.Small" Variant="Variant.Filled"
+                                 Style="@($"background-color: {list.ColorHex}; color: white;")">
+                            @list.Name
+                        </MudChip>
+                    }
+                </div>
+            </div>
+        }
+        else
+        {
+            <MudText Typo="Typo.caption" Color="Color.Secondary" Class="d-block mb-3">
+                Noch keine Rezeptliste für @GetMealTypeName(_genMealType) markiert – es werden alle Rezepte berücksichtigt.
+            </MudText>
+        }
+
+        <MudNumericField @bind-Value="@_genDishCount" Label="Wie viele Gerichte möchten Sie planen?"
+                         Min="1" Max="7" Variant="Variant.Outlined" Class="mb-3" HelperText="Standard: 5 Gerichte (z. B. Mo-Fr)" />
+    </DialogContent>
+    <DialogActions>
+        <MudButton OnClick="@(() => _generateDialogVisible = false)">Abbrechen</MudButton>
+        <MudButton Color="Color.Success" Variant="Variant.Filled" StartIcon="@Icons.Material.Filled.AutoAwesome"
+                   OnClick="@GeneratePlanAsync" Disabled="@_isGenerating">
+            @(_isGenerating ? "Berechne Plan..." : "Zufallsplan generieren")
+        </MudButton>
+    </DialogActions>
+</MudDialog>
+
+<!-- Dialog: Zwischenschritt Einkaufsliste mit kumulativem Vorratsabgleich -->
+<MudDialog @bind-Visible="@_shoppingPreviewDialogVisible" Options="@(new DialogOptions { MaxWidth = MaxWidth.Medium, FullWidth = true })">
+    <TitleContent>
+        <div class="d-flex align-center gap-2">
+            <MudIcon Icon="@Icons.Material.Filled.AddShoppingCart" Color="Color.Success" />
+            <MudText Typo="Typo.h6">Einkaufsliste aus Wochenplan (KW @_currentWeek / @_currentYear)</MudText>
+        </div>
+    </TitleContent>
+    <DialogContent>
+        @if (_shoppingPreview is null || _shoppingPreview.Groups.Count == 0)
+        {
+            <MudAlert Severity="Severity.Info" Variant="Variant.Outlined">
+                Keine offenen Rezepte mit Zutaten in dieser Woche gefunden.
+            </MudAlert>
+        }
+        else
+        {
+            <MudAlert Severity="Severity.Info" Variant="Variant.Filled" Elevation="0" Class="mb-4">
+                Der Vorrat wird über alle geplanten Gerichte hinweg kumulativ verrechnet – wird z. B. zweimal Reis benötigt,
+                wird der freie Vorrat entsprechend aufgeteilt.
+            </MudAlert>
+
+            <div style="max-height: 55vh; overflow-y: auto; padding-right: 4px;" class="d-flex flex-column gap-4">
+                @foreach (var group in _shoppingPreview.Groups)
+                {
+                    <MudPaper Elevation="0" Class="pa-3" Style="border: 1px solid var(--mud-palette-lines-default); border-radius: 12px;">
+                        <div class="d-flex justify-space-between align-center mb-2 flex-wrap gap-2">
+                            <MudText Typo="Typo.subtitle1" Color="Color.Success" Style="font-weight: 700;">
+                                @group.RecipeTitle
+                            </MudText>
+                            <MudText Typo="Typo.caption" Color="Color.Secondary">
+                                @group.Date.ToString("ddd, dd.MM.") &bull; @group.Servings Portionen
+                            </MudText>
+                        </div>
+
+                        <div class="d-flex flex-column">
+                            @foreach (var ing in group.Ingredients)
+                            {
+                                bool hasMissing = ing.MissingQuantity > 0m;
+                                bool isIncluded = hasMissing && !_excludedPreviewKeys.Contains(ing.Key);
+
+                                <div class="d-flex justify-space-between align-center gap-2 py-2"
+                                     style="border-bottom: 1px solid rgba(255, 255, 255, 0.06);">
+                                    <div class="d-flex align-center gap-2 flex-wrap">
+                                        @if (hasMissing)
+                                        {
+                                            <MudCheckBox T="bool" Value="@isIncluded" Color="Color.Success" Dense="true"
+                                                         ValueChanged="@((bool val) => TogglePreviewIngredient(ing.Key, val))" />
+                                        }
+                                        else
+                                        {
+                                            <MudIcon Icon="@Icons.Material.Filled.CheckCircle" Color="Color.Success" Size="Size.Small" Class="mx-2" />
+                                        }
+
+                                        <div>
+                                            <MudText Typo="Typo.body2" Style="@(hasMissing ? "font-weight: 500;" : "color: var(--mud-palette-text-secondary);")">
+                                                @ing.Name
+                                            </MudText>
+                                            @if (!hasMissing)
+                                            {
+                                                <MudText Typo="Typo.caption" Style="color: #81c784;">
+                                                    Wird nicht hinzugefügt – vollständig im Vorrat (@UnitConverter.FormatQuantityWithUnit(ing.CoveredByPantryQuantity, ing.Unit))
+                                                </MudText>
+                                            }
+                                            else if (ing.CoveredByPantryQuantity > 0m)
+                                            {
+                                                <MudText Typo="Typo.caption" Color="Color.Warning">
+                                                    @UnitConverter.FormatQuantityWithUnit(ing.CoveredByPantryQuantity, ing.Unit) bereits im Vorrat (benötigt: @UnitConverter.FormatQuantityWithUnit(ing.NeededQuantity, ing.Unit))
+                                                </MudText>
+                                            }
+                                        </div>
+                                    </div>
+
+                                    @if (hasMissing)
+                                    {
+                                        <MudChip T="string" Size="Size.Small" Color="Color.Success" Variant="Variant.Outlined" Style="font-weight: 600;">
+                                            + @UnitConverter.FormatQuantityWithUnit(ing.MissingQuantity, ing.Unit)
+                                        </MudChip>
+                                    }
+                                    else
+                                    {
+                                        <MudChip T="string" Size="Size.Small" Color="Color.Default" Variant="Variant.Text">
+                                            @UnitConverter.FormatQuantityWithUnit(0m, ing.Unit)
+                                        </MudChip>
+                                    }
+                                </div>
+                            }
+                        </div>
+                    </MudPaper>
+                }
+            </div>
+        }
+    </DialogContent>
+    <DialogActions>
+        <MudButton OnClick="@(() => _shoppingPreviewDialogVisible = false)">Abbrechen</MudButton>
+        @{
+            int selectedCount = CountSelectedMissingIngredients();
+        }
+        <MudButton Color="Color.Success" Variant="Variant.Filled" StartIcon="@Icons.Material.Filled.AddShoppingCart"
+                   Disabled="@(_isAddingToShoppingList || selectedCount == 0)"
+                   OnClick="@ConfirmAddToShoppingListAsync">
+            @(_isAddingToShoppingList ? "Übertrage..." : $"{selectedCount} fehlende Zutaten hinzufügen")
+        </MudButton>
+    </DialogActions>
+</MudDialog>
+
+<!-- Dialog: Mahlzeit hinzufügen -->
+<MudDialog @bind-Visible="@_addMealDialogVisible" Options="@_dialogOptions">
+    <TitleContent>
+        <div class="d-flex align-center gap-2">
+            <MudIcon Icon="@Icons.Material.Filled.AddCircleOutline" Color="Color.Success" />
+            <MudText Typo="Typo.h6">Mahlzeit hinzufügen (@GetGermanDayName(_addDay) · @GetMealTypeName(_addMealType))</MudText>
+        </div>
+    </TitleContent>
+    <DialogContent>
+        <MudAutocomplete T="RecipeDto" Label="Rezept auswählen (optional)"
+                         Value="@_addSelectedRecipe"
+                         ValueChanged="@OnAddRecipeSelected"
+                         SearchFunc="@SearchRecipesAsync"
+                         ToStringFunc="@(r => r?.Title ?? string.Empty)"
+                         Clearable="true"
+                         Variant="Variant.Outlined" Class="mb-3" />
+        <MudTextField T="string" Label="Oder eigener Titel" @bind-Value="_addCustomTitle"
+                      Variant="Variant.Outlined" Class="mb-3" />
+        <MudNumericField T="int" Label="Portionen" @bind-Value="_addServings" Min="1" Max="20"
+                         Variant="Variant.Outlined" Class="mb-3" />
+        <MudTextField T="string" Label="Notiz (optional)" @bind-Value="_addNotes"
+                      Variant="Variant.Outlined" />
+    </DialogContent>
+    <DialogActions>
+        <MudButton OnClick="@(() => _addMealDialogVisible = false)">Abbrechen</MudButton>
+        <MudButton Color="Color.Success" Variant="Variant.Filled"
+                   Disabled="@(_isSavingMeal || (_addSelectedRecipe is null && string.IsNullOrWhiteSpace(_addCustomTitle)))"
+                   OnClick="@SaveNewMealAsync">
+            @(_isSavingMeal ? "Speichere..." : "Hinzufügen")
+        </MudButton>
+    </DialogActions>
+</MudDialog>
+
+<!-- Dialog: Mahlzeit verschieben -->
+<MudDialog @bind-Visible="@_moveMealDialogVisible" Options="@_dialogOptions">
+    <TitleContent>
+        <div class="d-flex align-center gap-2">
+            <MudIcon Icon="@Icons.Material.Filled.DriveFileMove" Color="Color.Success" />
+            <MudText Typo="Typo.h6">Mahlzeit verschieben</MudText>
+        </div>
+    </TitleContent>
+    <DialogContent>
+        <MudSelect T="DayOfWeek" Label="Tag" @bind-Value="_moveTargetDay" Variant="Variant.Outlined" Class="mb-3">
+            @foreach (var day in GetDaysOfWeekList())
+            {
+                <MudSelectItem Value="@day">@GetGermanDayName(day)</MudSelectItem>
+            }
+        </MudSelect>
+        <MudSelect T="MealType" Label="Mahlzeit" @bind-Value="_moveTargetMealType" Variant="Variant.Outlined">
+            <MudSelectItem Value="MealType.Breakfast">Frühstück</MudSelectItem>
+            <MudSelectItem Value="MealType.Lunch">Mittagessen</MudSelectItem>
+            <MudSelectItem Value="MealType.Dinner">Abendbrot</MudSelectItem>
+        </MudSelect>
+    </DialogContent>
+    <DialogActions>
+        <MudButton OnClick="@(() => _moveMealDialogVisible = false)">Abbrechen</MudButton>
+        <MudButton Color="Color.Success" Variant="Variant.Filled"
+                   Disabled="@_isMovingMeal"
+                   OnClick="@SaveMoveMealAsync">
+            @(_isMovingMeal ? "Verschiebe..." : "Verschieben")
+        </MudButton>
+    </DialogActions>
+</MudDialog>
+
+@code {
+    private MealPlanDto? _currentPlan;
+    private List<RecipeListDto> _recipeLists = [];
+    private List<FamilyMemberDto> _familyMembers = [];
+    private List<RecipeDto>? _allRecipes;
+    private int _currentYear = DateTime.UtcNow.Year;
+    private int _currentWeek = CultureInfo.CurrentCulture.Calendar.GetWeekOfYear(DateTime.UtcNow, CalendarWeekRule.FirstFourDayWeek, DayOfWeek.Monday);
+    private bool _isLoading = true;
+
+    // Drag & Drop Status
+    private Guid? _draggingItemId;
+    private DayOfWeek? _dragOverDay;
+    private MealType? _dragOverMealType;
+
+    // Generator Dialog
+    private bool _generateDialogVisible = false;
+    private DialogOptions _dialogOptions = new() { MaxWidth = MaxWidth.Small, FullWidth = true };
+    private int _genYear = DateTime.UtcNow.Year;
+    private int _genWeek = CultureInfo.CurrentCulture.Calendar.GetWeekOfYear(DateTime.UtcNow.AddDays(7), CalendarWeekRule.FirstFourDayWeek, DayOfWeek.Monday);
+    private MealType _genMealType = MealType.Dinner;
+    private int _genDishCount = 5;
+    private bool _isGenerating = false;
+
+    // Mahlzeit hinzufügen Dialog
+    private bool _addMealDialogVisible = false;
+    private bool _isSavingMeal = false;
+    private DayOfWeek _addDay = DayOfWeek.Monday;
+    private DateTime _addDate = DateTime.Today;
+    private MealType _addMealType = MealType.Dinner;
+    private RecipeDto? _addSelectedRecipe;
+    private string _addCustomTitle = string.Empty;
+    private int _addServings = 4;
+    private string _addNotes = string.Empty;
+
+    // Mahlzeit verschieben Dialog
+    private bool _moveMealDialogVisible = false;
+    private bool _isMovingMeal = false;
+    private Guid _moveItemId;
+    private DayOfWeek _moveTargetDay = DayOfWeek.Monday;
+    private MealType _moveTargetMealType = MealType.Dinner;
+
+    // Einkaufslisten-Vorschau Dialog
+    private bool _shoppingPreviewDialogVisible = false;
+    private bool _isLoadingShoppingPreview = false;
+    private bool _isAddingToShoppingList = false;
+    private MealPlanShoppingPreviewDto? _shoppingPreview;
+    private readonly HashSet<string> _excludedPreviewKeys = new(StringComparer.OrdinalIgnoreCase);
+
+    protected override async Task OnInitializedAsync()
+    {
+        var listsTask = _recipeListService.GetAllAsync();
+        var membersTask = _familyMemberService.GetAllAsync();
+        await Task.WhenAll(listsTask, membersTask);
+        _recipeLists = listsTask.Result;
+        _familyMembers = membersTask.Result;
+        await LoadPlanAsync();
+    }
+
+    private async Task LoadPlanAsync()
+    {
+        _isLoading = true;
+        try
+        {
+            _currentPlan = await _mealPlanningService.GetPlanForWeekAsync(_currentYear, _currentWeek);
+        }
+        finally
+        {
+            _isLoading = false;
+        }
+    }
+
+    private async Task PreviousWeek()
+    {
+        _currentWeek--;
+        if (_currentWeek < 1)
+        {
+            _currentYear--;
+            _currentWeek = 52;
+        }
+        await LoadPlanAsync();
+    }
+
+    private async Task NextWeek()
+    {
+        _currentWeek++;
+        if (_currentWeek > 52)
+        {
+            _currentYear++;
+            _currentWeek = 1;
+        }
+        await LoadPlanAsync();
+    }
+
+    private async Task GoToCurrentWeek()
+    {
+        _currentYear = DateTime.UtcNow.Year;
+        _currentWeek = CultureInfo.CurrentCulture.Calendar.GetWeekOfYear(DateTime.UtcNow, CalendarWeekRule.FirstFourDayWeek, DayOfWeek.Monday);
+        await LoadPlanAsync();
+    }
+
+    private async Task GoToNextWeek()
+    {
+        var nextDate = DateTime.UtcNow.AddDays(7);
+        _currentYear = nextDate.Year;
+        _currentWeek = CultureInfo.CurrentCulture.Calendar.GetWeekOfYear(nextDate, CalendarWeekRule.FirstFourDayWeek, DayOfWeek.Monday);
+        await LoadPlanAsync();
+    }
+
+    private void OpenGenerateDialog()
+    {
+        var nextDate = DateTime.UtcNow.AddDays(7);
+        _genYear = nextDate.Year;
+        _genWeek = CultureInfo.CurrentCulture.Calendar.GetWeekOfYear(nextDate, CalendarWeekRule.FirstFourDayWeek, DayOfWeek.Monday);
+        _genDishCount = 5;
+        _generateDialogVisible = true;
+    }
+
+    private async Task GeneratePlanAsync()
+    {
+        _isGenerating = true;
+        try
+        {
+            GenerateMealPlanRequestDto req = new(
+                _genYear,
+                _genWeek,
+                _genDishCount,
+                null,
+                _genMealType
+            );
+
+            _currentPlan = await _mealPlanningService.GenerateWeeklyPlanAsync(req);
+            _currentYear = _genYear;
+            _currentWeek = _genWeek;
+            _generateDialogVisible = false;
+            _snackbar.Add($"Essensplan für KW {_genWeek} erfolgreich mit {_currentPlan.Items.Count} Gerichten generiert!", Severity.Success);
+        }
+        catch (Exception ex)
+        {
+            _snackbar.Add($"Fehler bei der Plangenerierung: {ex.Message}", Severity.Error);
+        }
+        finally
+        {
+            _isGenerating = false;
+        }
+    }
+
+    private async Task CookPlanItemAsync(Guid itemId)
+    {
+        try
+        {
+            var result = await _mealPlanningService.CookMealPlanItemAsync(itemId);
+            if (result.Warnings.Count > 0)
+            {
+                foreach (var w in result.Warnings)
+                {
+                    _snackbar.Add(w, Severity.Warning);
+                }
+            }
+
+            _snackbar.Add($"Guten Appetit! '{result.RecipeTitle}' gekocht und Vorratskammer aktualisiert.", Severity.Success);
+            await LoadPlanAsync();
+        }
+        catch (Exception ex)
+        {
+            _snackbar.Add($"Fehler: {ex.Message}", Severity.Error);
+        }
+    }
+
+    private async Task RemovePlanItemAsync(Guid itemId)
+    {
+        await _mealPlanningService.RemovePlanItemAsync(itemId);
+        _snackbar.Add("Mahlzeit aus dem Plan entfernt.", Severity.Info);
+        await LoadPlanAsync();
+    }
+
+    private static List<DayOfWeek> GetDaysOfWeekList() => [
+        DayOfWeek.Monday,
+        DayOfWeek.Tuesday,
+        DayOfWeek.Wednesday,
+        DayOfWeek.Thursday,
+        DayOfWeek.Friday,
+        DayOfWeek.Saturday,
+        DayOfWeek.Sunday
+    ];
+
+    private static string GetGermanDayName(DayOfWeek day) => day switch
+    {
+        DayOfWeek.Monday => "Montag",
+        DayOfWeek.Tuesday => "Dienstag",
+        DayOfWeek.Wednesday => "Mittwoch",
+        DayOfWeek.Thursday => "Donnerstag",
+        DayOfWeek.Friday => "Freitag",
+        DayOfWeek.Saturday => "Samstag",
+        DayOfWeek.Sunday => "Sonntag",
+        _ => day.ToString()
+    };
+
+    private static string GetGermanShortDayName(DayOfWeek day) => day switch
+    {
+        DayOfWeek.Monday => "MO",
+        DayOfWeek.Tuesday => "DI",
+        DayOfWeek.Wednesday => "MI",
+        DayOfWeek.Thursday => "DO",
+        DayOfWeek.Friday => "FR",
+        DayOfWeek.Saturday => "SA",
+        DayOfWeek.Sunday => "SO",
+        _ => day.ToString()[..2].ToUpperInvariant()
+    };
+
+    private static List<MealType> GetKanbanMealTypes(List<MealPlanItemDto> dayItems)
+    {
+        List<MealType> types = [MealType.Breakfast, MealType.Lunch, MealType.Dinner];
+        if (dayItems.Any(i => i.MealType == MealType.Snack))
+        {
+            types.Add(MealType.Snack);
+        }
+
+        return types;
+    }
+
+    private void OnDragStart(Guid itemId)
+    {
+        _draggingItemId = itemId;
+    }
+
+    private void OnDragEnter(DayOfWeek day, MealType mealType)
+    {
+        if (_draggingItemId.HasValue)
+        {
+            _dragOverDay = day;
+            _dragOverMealType = mealType;
+        }
+    }
+
+    private void OnDragEnd()
+    {
+        _draggingItemId = null;
+        _dragOverDay = null;
+        _dragOverMealType = null;
+    }
+
+    private async Task HandleDropOnSlotAsync(DayOfWeek targetDay, DateTime targetDate, MealType targetMealType)
+    {
+        if (!_draggingItemId.HasValue || _currentPlan is null)
+        {
+            OnDragEnd();
+            return;
+        }
+
+        Guid itemId = _draggingItemId.Value;
+        OnDragEnd();
+
+        await MoveItemToSlotAsync(itemId, targetDay, targetDate, targetMealType);
+    }
+
+    private async Task MoveItemToSlotAsync(Guid itemId, DayOfWeek targetDay, DateTime targetDate, MealType targetMealType)
+    {
+        if (_currentPlan is null)
+        {
+            return;
+        }
+
+        int existingIndex = _currentPlan.Items.FindIndex(i => i.Id == itemId);
+        if (existingIndex < 0)
+        {
+            return;
+        }
+
+        var existing = _currentPlan.Items[existingIndex];
+        if (existing.DayOfWeek == targetDay && existing.MealType == targetMealType)
+        {
+            return;
+        }
+
+        try
+        {
+            var updated = await _mealPlanningService.MovePlanItemAsync(
+                itemId,
+                new MoveMealPlanItemDto(targetDate, targetDay, targetMealType));
+
+            if (updated is not null)
+            {
+                _currentPlan.Items[existingIndex] = updated;
+                if (updated.Warnings is { Count: > 0 })
+                {
+                    foreach (string warning in updated.Warnings)
+                    {
+                        _snackbar.Add(warning, Severity.Warning, cfg => cfg.VisibleStateDuration = 8000);
+                    }
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            _snackbar.Add($"Fehler beim Verschieben: {ex.Message}", Severity.Error);
+        }
+    }
+
+    private async Task OpenAddMealDialogAsync(DayOfWeek day, DateTime date, MealType mealType)
+    {
+        _addDay = day;
+        _addDate = date;
+        _addMealType = mealType;
+        _addSelectedRecipe = null;
+        _addCustomTitle = string.Empty;
+        _addServings = _familyMembers.Any(m => m.IsActive) ? GetAttendingCountForDay(day) : 4;
+        _addNotes = string.Empty;
+
+        _allRecipes ??= await _recipeService.GetAllAsync();
+        _addMealDialogVisible = true;
+    }
+
+    private void OnAddRecipeSelected(RecipeDto? recipe)
+    {
+        _addSelectedRecipe = recipe;
+        if (recipe is not null)
+        {
+            _addCustomTitle = recipe.Title;
+            if (!_familyMembers.Any(m => m.IsActive))
+            {
+                _addServings = recipe.Servings > 0 ? recipe.Servings : 4;
+            }
+        }
+    }
+
+    private bool IsMemberAttendingDay(DayOfWeek day, Guid memberId)
+    {
+        if (_currentPlan?.DayAbsences is null)
+        {
+            return true;
+        }
+
+        return !_currentPlan.DayAbsences.Any(a => a.DayOfWeek == day && a.FamilyMemberId == memberId);
+    }
+
+    private int GetAttendingCountForDay(DayOfWeek day)
+    {
+        var active = _familyMembers.Where(m => m.IsActive).ToList();
+        if (active.Count == 0)
+        {
+            return 4;
+        }
+
+        int count = active.Count(m => IsMemberAttendingDay(day, m.Id));
+        return Math.Max(1, count);
+    }
+
+    private async Task ToggleDayParticipationAsync(DayOfWeek day, Guid memberId)
+    {
+        try
+        {
+            _currentPlan ??= await _mealPlanningService.GetOrCreatePlanForWeekAsync(_currentYear, _currentWeek);
+            bool nextAttending = !IsMemberAttendingDay(day, memberId);
+            var updated = await _mealPlanningService.SetDayParticipationAsync(
+                _currentPlan.Id,
+                new SetMealPlanDayParticipationDto(day, memberId, nextAttending));
+
+            if (updated is not null)
+            {
+                _currentPlan = updated;
+            }
+        }
+        catch (Exception ex)
+        {
+            _snackbar.Add($"Fehler beim Aktualisieren der Mitesser: {ex.Message}", Severity.Error);
+        }
+    }
+
+    private Task<IEnumerable<RecipeDto>> SearchRecipesAsync(string value, CancellationToken cancellationToken)
+    {
+        IEnumerable<RecipeDto> source = _allRecipes ?? [];
+        if (string.IsNullOrWhiteSpace(value))
+        {
+            return Task.FromResult(source.Take(20));
+        }
+
+        return Task.FromResult(
+            source.Where(r => r.Title.Contains(value, StringComparison.OrdinalIgnoreCase))
+                  .Take(20));
+    }
+
+    private async Task SaveNewMealAsync()
+    {
+        string title = !string.IsNullOrWhiteSpace(_addCustomTitle)
+            ? _addCustomTitle.Trim()
+            : _addSelectedRecipe?.Title ?? string.Empty;
+
+        if (string.IsNullOrWhiteSpace(title))
+        {
+            return;
+        }
+
+        _isSavingMeal = true;
+        try
+        {
+            _currentPlan ??= await _mealPlanningService.GetOrCreatePlanForWeekAsync(_currentYear, _currentWeek);
+
+            var added = await _mealPlanningService.AddPlanItemAsync(
+                _currentPlan.Id,
+                new AddMealPlanItemDto(
+                    _addDate,
+                    _addDay,
+                    _addMealType,
+                    _addSelectedRecipe?.Id,
+                    title,
+                    _addServings,
+                    _addNotes.Trim()));
+
+            _currentPlan.Items.Add(added);
+            _addMealDialogVisible = false;
+            _snackbar.Add($"'{title}' hinzugefügt.", Severity.Success);
+        }
+        catch (Exception ex)
+        {
+            _snackbar.Add($"Fehler beim Hinzufügen: {ex.Message}", Severity.Error);
+        }
+        finally
+        {
+            _isSavingMeal = false;
+        }
+    }
+
+    private void OpenMoveMealDialog(MealPlanItemDto item)
+    {
+        _moveItemId = item.Id;
+        _moveTargetDay = item.DayOfWeek;
+        _moveTargetMealType = item.MealType == MealType.Snack ? MealType.Dinner : item.MealType;
+        _moveMealDialogVisible = true;
+    }
+
+    private async Task SaveMoveMealAsync()
+    {
+        if (_currentPlan is null)
+        {
+            return;
+        }
+
+        _isMovingMeal = true;
+        try
+        {
+            DateTime targetDate = _currentPlan.StartDate.AddDays(((int)_moveTargetDay - (int)DayOfWeek.Monday + 7) % 7);
+            await MoveItemToSlotAsync(_moveItemId, _moveTargetDay, targetDate, _moveTargetMealType);
+            _moveMealDialogVisible = false;
+        }
+        finally
+        {
+            _isMovingMeal = false;
+        }
+    }
+
+    private List<RecipeListDto> GetListsForMealType(MealType mealType) => mealType switch
+    {
+        MealType.Breakfast => _recipeLists.Where(l => l.ForBreakfast).ToList(),
+        MealType.Lunch => _recipeLists.Where(l => l.ForLunch).ToList(),
+        MealType.Dinner => _recipeLists.Where(l => l.ForDinner).ToList(),
+        _ => []
+    };
+
+    private static string GetMealTypeName(MealType mealType) => mealType switch
+    {
+        MealType.Breakfast => "Frühstück",
+        MealType.Lunch => "Mittagessen",
+        MealType.Dinner => "Abendbrot",
+        MealType.Snack => "Snack",
+        _ => mealType.ToString()
+    };
+
+    private async Task OpenShoppingPreviewDialogAsync()
+    {
+        if (_currentPlan is null)
+        {
+            return;
+        }
+
+        _isLoadingShoppingPreview = true;
+        _excludedPreviewKeys.Clear();
+        try
+        {
+            _shoppingPreview = await _mealPlanningService.GetShoppingPreviewAsync(_currentPlan.Id);
+            _shoppingPreviewDialogVisible = true;
+        }
+        catch (Exception ex)
+        {
+            _snackbar.Add($"Fehler beim Prüfen des Vorrats: {ex.Message}", Severity.Error);
+        }
+        finally
+        {
+            _isLoadingShoppingPreview = false;
+        }
+    }
+
+    private void TogglePreviewIngredient(string key, bool include)
+    {
+        if (include)
+        {
+            _excludedPreviewKeys.Remove(key);
+        }
+        else
+        {
+            _excludedPreviewKeys.Add(key);
+        }
+    }
+
+    private int CountSelectedMissingIngredients()
+    {
+        if (_shoppingPreview is null)
+        {
+            return 0;
+        }
+
+        return _shoppingPreview.Groups
+            .SelectMany(g => g.Ingredients)
+            .Count(i => i.MissingQuantity > 0m && !_excludedPreviewKeys.Contains(i.Key));
+    }
+
+    private async Task ConfirmAddToShoppingListAsync()
+    {
+        if (_currentPlan is null)
+        {
+            return;
+        }
+
+        _isAddingToShoppingList = true;
+        try
+        {
+            int added = await _mealPlanningService.AddMissingToShoppingListAsync(
+                _currentPlan.Id,
+                new AddMealPlanToShoppingListRequestDto(_excludedPreviewKeys.ToList()));
+
+            _shoppingPreviewDialogVisible = false;
+            if (added > 0)
+            {
+                _snackbar.Add($"{added} fehlende Zutaten auf die Einkaufsliste gesetzt!", Severity.Success);
+            }
+            else
+            {
+                _snackbar.Add("Alle Zutaten sind bereits ausreichend im Vorrat vorhanden.", Severity.Info);
+            }
+        }
+        catch (Exception ex)
+        {
+            _snackbar.Add($"Fehler beim Übertragen: {ex.Message}", Severity.Error);
+        }
+        finally
+        {
+            _isAddingToShoppingList = false;
+        }
+    }
+}

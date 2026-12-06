@@ -18,6 +18,7 @@ public sealed class CalendarServiceTests
         _calendarService = new CalendarService(
             _db,
             new FakeGoogleCalendarClient(),
+            TestCurrentUserContext.Default,
             NullLogger<CalendarService>.Instance
         );
     }
@@ -29,7 +30,8 @@ public sealed class CalendarServiceTests
         var member = new FamilyMember
         {
             Id = Guid.NewGuid(),
-            Name = "Mia Klöpper",
+            FamilyGroupId = TestCurrentUserContext.DefaultGroupId,
+            Name = "Mia Muster",
             ColorHex = "#E91E63"
         };
         _db.FamilyMembers.Add(member);
@@ -55,7 +57,7 @@ public sealed class CalendarServiceTests
         Assert.NotNull(created);
         Assert.Equal("Kinderturnen", created.Title);
         Assert.Equal(member.Id, created.FamilyMemberId);
-        Assert.Equal("Mia Klöpper", created.FamilyMemberName);
+        Assert.Equal("Mia Muster", created.FamilyMemberName);
         Assert.Equal(member.ColorHex, created.FamilyMemberColorHex);
 
         var events = await _calendarService.GetEventsAsync(familyMemberId: member.Id);
@@ -64,20 +66,31 @@ public sealed class CalendarServiceTests
 
     private sealed class FakeGoogleCalendarClient : IGoogleCalendarClient
     {
+        public Task<(string? AccessToken, DateTime? ExpiresAt)> RefreshAccessTokenAsync(
+            string refreshToken,
+            CancellationToken cancellationToken = default) => Task.FromResult<(string?, DateTime?)>((null, null));
+
+        public Task<List<GoogleCalendarListItemDto>> ListUserCalendarsAsync(
+            string accessToken,
+            CancellationToken cancellationToken = default) => Task.FromResult(new List<GoogleCalendarListItemDto>());
+
         public Task<List<CalendarEvent>> FetchEventsAsync(
             string calendarId,
             DateTime from,
             DateTime to,
+            string? accessToken = null,
             CancellationToken cancellationToken = default) => Task.FromResult(new List<CalendarEvent>());
 
         public Task<string?> PushEventAsync(
             string calendarId,
             CalendarEvent calendarEvent,
+            string? accessToken = null,
             CancellationToken cancellationToken = default) => Task.FromResult<string?>("google-evt-12345");
 
         public Task<bool> DeleteEventAsync(
             string calendarId,
             string googleEventId,
+            string? accessToken = null,
             CancellationToken cancellationToken = default) => Task.FromResult(true);
     }
 }

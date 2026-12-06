@@ -9,19 +9,25 @@ namespace FamilyPlanner.Application.Services;
 public sealed class FamilyMemberService : IFamilyMemberService
 {
     private readonly IAppDbContext _db;
+    private readonly ICurrentUserContext _currentUser;
     private readonly ILogger<FamilyMemberService> _logger;
 
     public FamilyMemberService(
         IAppDbContext db,
+        ICurrentUserContext currentUser,
         ILogger<FamilyMemberService> logger)
     {
         _db = db;
+        _currentUser = currentUser;
         _logger = logger;
     }
 
     public async Task<List<FamilyMemberDto>> GetAllAsync(bool activeOnly = true, CancellationToken cancellationToken = default)
     {
-        IQueryable<FamilyMember> query = _db.FamilyMembers.AsNoTracking();
+        Guid groupId = _currentUser.GetRequiredFamilyGroupId();
+        IQueryable<FamilyMember> query = _db.FamilyMembers
+            .AsNoTracking()
+            .Where(m => m.FamilyGroupId == groupId);
 
         if (activeOnly)
         {
@@ -43,8 +49,9 @@ public sealed class FamilyMemberService : IFamilyMemberService
 
     public async Task<FamilyMemberDto?> GetByIdAsync(Guid id, CancellationToken cancellationToken = default)
     {
+        Guid groupId = _currentUser.GetRequiredFamilyGroupId();
         var member = await _db.FamilyMembers.AsNoTracking()
-            .FirstOrDefaultAsync(m => m.Id == id, cancellationToken);
+            .FirstOrDefaultAsync(m => m.Id == id && m.FamilyGroupId == groupId, cancellationToken);
 
         if (member is null)
         {
@@ -56,10 +63,12 @@ public sealed class FamilyMemberService : IFamilyMemberService
 
     public async Task<FamilyMemberDto> CreateAsync(CreateFamilyMemberDto dto, CancellationToken cancellationToken = default)
     {
+        Guid groupId = _currentUser.GetRequiredFamilyGroupId();
         _logger.LogInformation("Neues Familienmitglied '{Name}' wird angelegt.", dto.Name);
 
         FamilyMember member = new()
         {
+            FamilyGroupId = groupId,
             Name = dto.Name.Trim(),
             Role = dto.Role.Trim(),
             ColorHex = string.IsNullOrWhiteSpace(dto.ColorHex) ? "#4CAF50" : dto.ColorHex.Trim(),
@@ -67,6 +76,7 @@ public sealed class FamilyMemberService : IFamilyMemberService
             Email = dto.Email?.Trim(),
             GoogleCalendarId = dto.GoogleCalendarId?.Trim(),
             BirthDate = dto.BirthDate,
+            IsStudent = dto.IsStudent,
             IsActive = true
         };
 
@@ -80,8 +90,9 @@ public sealed class FamilyMemberService : IFamilyMemberService
 
     public async Task<FamilyMemberDto?> UpdateAsync(Guid id, UpdateFamilyMemberDto dto, CancellationToken cancellationToken = default)
     {
+        Guid groupId = _currentUser.GetRequiredFamilyGroupId();
         var member = await _db.FamilyMembers
-            .FirstOrDefaultAsync(m => m.Id == id, cancellationToken);
+            .FirstOrDefaultAsync(m => m.Id == id && m.FamilyGroupId == groupId, cancellationToken);
 
         if (member is null)
         {
@@ -96,6 +107,7 @@ public sealed class FamilyMemberService : IFamilyMemberService
         member.Email = dto.Email?.Trim();
         member.GoogleCalendarId = dto.GoogleCalendarId?.Trim();
         member.BirthDate = dto.BirthDate;
+        member.IsStudent = dto.IsStudent;
         member.IsActive = dto.IsActive;
         member.UpdatedAt = DateTime.UtcNow;
 
@@ -108,8 +120,9 @@ public sealed class FamilyMemberService : IFamilyMemberService
 
     public async Task<bool> DeleteAsync(Guid id, CancellationToken cancellationToken = default)
     {
+        Guid groupId = _currentUser.GetRequiredFamilyGroupId();
         var member = await _db.FamilyMembers
-            .FirstOrDefaultAsync(m => m.Id == id, cancellationToken);
+            .FirstOrDefaultAsync(m => m.Id == id && m.FamilyGroupId == groupId, cancellationToken);
 
         if (member is null)
         {
@@ -138,7 +151,8 @@ public sealed class FamilyMemberService : IFamilyMemberService
             m.Email,
             m.GoogleCalendarId,
             m.BirthDate,
-            m.IsActive
+            m.IsActive,
+            m.IsStudent
         );
     }
 }

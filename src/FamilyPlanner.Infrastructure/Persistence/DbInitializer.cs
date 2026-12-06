@@ -15,312 +15,339 @@ public static class DbInitializer
         // Sicherstellen, dass die Datenbank existiert
         await context.Database.EnsureCreatedAsync();
 
+        // Bestehende SQLite-Datenbank bei Schema-Erweiterungen nachziehen
+        await EnsureSchemaUpgradedAsync(context, logger);
+
         if (await context.Users.AnyAsync())
         {
             logger.LogInformation("Datenbank enthält bereits Daten. Initialisierung übersprungen.");
             return;
         }
 
-        logger.LogInformation("Datenbank ist leer. Beispieldaten für FamilyPlanner werden initialisiert.");
+        logger.LogInformation("Datenbank ist leer. Initiales Admin-Konto wird angelegt.");
 
-        #region 1. Familienmitglieder
-        FamilyMember soeren = new()
+        FamilyGroup defaultGroup = new()
         {
-            Name = "Sören",
-            Role = "Vater",
-            ColorHex = "#4CAF50",
-            Icon = "Face",
-            Email = "soeren@familyplanner.local",
-            GoogleCalendarId = "soeren.kloepper@gmail.com",
-            BirthDate = new DateTime(1988, 5, 12),
-            IsActive = true
+            Name = "Meine Familie"
         };
-
-        FamilyMember janina = new()
-        {
-            Name = "Janina",
-            Role = "Mutter",
-            ColorHex = "#E91E63",
-            Icon = "Face",
-            Email = "janina@familyplanner.local",
-            GoogleCalendarId = "janina.kloepper@gmail.com",
-            BirthDate = new DateTime(1990, 8, 24),
-            IsActive = true
-        };
-
-        FamilyMember leon = new()
-        {
-            Name = "Leon",
-            Role = "Sohn (Schüler)",
-            ColorHex = "#2196F3",
-            Icon = "Face",
-            Email = "leon@familyplanner.local",
-            GoogleCalendarId = null,
-            BirthDate = new DateTime(2015, 3, 10),
-            IsActive = true
-        };
-
-        FamilyMember mia = new()
-        {
-            Name = "Mia",
-            Role = "Tochter (Schülerin)",
-            ColorHex = "#FF9800",
-            Icon = "Face",
-            Email = "mia@familyplanner.local",
-            GoogleCalendarId = null,
-            BirthDate = new DateTime(2018, 11, 4),
-            IsActive = true
-        };
-
-        context.FamilyMembers.AddRange(soeren, janina, leon, mia);
+        context.FamilyGroups.Add(defaultGroup);
         await context.SaveChangesAsync();
-        #endregion
 
-        #region 2. Benutzer
         User adminUser = new()
         {
             Email = "admin@familyplanner.local",
             PasswordHash = UserService.HashPassword("Admin123!"),
-            FirstName = "Sören",
-            LastName = "Klöpper",
+            FirstName = "Admin",
+            LastName = "FamilyPlanner",
             Role = "admin",
             IsActive = true,
-            FamilyMemberId = soeren.Id
+            FamilyGroupId = defaultGroup.Id
         };
 
+        defaultGroup.CreatedByUserId = adminUser.Id;
         context.Users.Add(adminUser);
         await context.SaveChangesAsync();
-        #endregion
 
-        #region 3. Rezepte
-        Recipe recipeSpaghetti = new()
+        logger.LogInformation("Initiales Admin-Konto (admin@familyplanner.local) erfolgreich angelegt.");
+    }
+
+    private static async Task EnsureSchemaUpgradedAsync(AppDbContext context, ILogger logger)
+    {
+        var connection = context.Database.GetDbConnection();
+        if (connection.State != System.Data.ConnectionState.Open)
         {
-            Title = "Klassische Spaghetti Bolognese",
-            Description = "Herzhafte italienische Hackfleischsauce mit frischen Kräutern und Pasta.",
-            Category = RecipeCategory.MainDish,
-            Servings = 4,
-            PreparationTimeMinutes = 20,
-            CookingTimeMinutes = 45,
-            Instructions = "1. Zwiebeln und Knoblauch fein hacken.\n2. In Olivenöl anbraten, dann Hackfleisch hinzugeben und krümelig braten.\n3. Tomatenmark und passierte Tomaten unterrühren.\n4. Mit Salz, Pfeffer und Oregano abschmecken und 30 Minuten köcheln lassen.\n5. Spaghetti al dente kochen und mit Sauce servieren.",
-            SourceUrl = "https://www.chefkoch.de/rezepte/spaghetti-bolognese",
-            SourceType = RecipeSourceType.Manual,
-            TimesCooked = 5,
-            LastCookedDate = DateTime.UtcNow.AddDays(-14)
-        };
-        recipeSpaghetti.Ingredients.AddRange([
-            new RecipeIngredient { Name = "Spaghetti", Quantity = 500, Unit = "g" },
-            new RecipeIngredient { Name = "Hackfleisch", Quantity = 500, Unit = "g" },
-            new RecipeIngredient { Name = "Passierte Tomaten", Quantity = 800, Unit = "g" },
-            new RecipeIngredient { Name = "Zwiebeln", Quantity = 2, Unit = "Stk" },
-            new RecipeIngredient { Name = "Olivenöl", Quantity = 30, Unit = "ml" }
-        ]);
+            await connection.OpenAsync();
+        }
 
-        Recipe recipeCurry = new()
+        using var checkCmd = connection.CreateCommand();
+        checkCmd.CommandText = "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='FamilyGroups';";
+        long tableExists = Convert.ToInt64(await checkCmd.ExecuteScalarAsync());
+        if (tableExists > 0)
         {
-            Title = "Cremiges Hähnchen-Curry",
-            Description = "Mildes und aromatisches Hühnercurry mit Kokosmilch, Gemüse und Duftreis.",
-            Category = RecipeCategory.MainDish,
-            Servings = 4,
-            PreparationTimeMinutes = 15,
-            CookingTimeMinutes = 25,
-            Instructions = "1. Hähnchenbrust in mundgerechte Stücke schneiden.\n2. In Öl anbraten und mit Currypulver bestäuben.\n3. Gemüse hinzufügen und kurz mitbraten.\n4. Mit Kokosmilch ablöschen und 15 Minuten köcheln lassen.\n5. Mit Reis servieren.",
-            SourceUrl = "https://www.essen-und-trinken.de/rezepte/haehnchen-curry",
-            SourceType = RecipeSourceType.Manual,
-            TimesCooked = 2,
-            LastCookedDate = DateTime.UtcNow.AddDays(-28)
-        };
-        recipeCurry.Ingredients.AddRange([
-            new RecipeIngredient { Name = "Hähnchenbrust", Quantity = 500, Unit = "g" },
-            new RecipeIngredient { Name = "Kokosmilch", Quantity = 400, Unit = "ml" },
-            new RecipeIngredient { Name = "Basmatireis", Quantity = 300, Unit = "g" },
-            new RecipeIngredient { Name = "Currypulver", Quantity = 2, Unit = "EL" }
-        ]);
+            await EnsureColumnExistsAsync(connection, "CalendarEvents", "ColorHex", "TEXT NULL");
+            await EnsureColumnExistsAsync(connection, "CalendarEvents", "MealPlanItemId", "TEXT NULL");
+            await EnsureColumnExistsAsync(connection, "FamilyGroups", "BreakfastTime", "TEXT NOT NULL DEFAULT '08:00:00'");
+            await EnsureColumnExistsAsync(connection, "FamilyGroups", "LunchTime", "TEXT NOT NULL DEFAULT '12:00:00'");
+            await EnsureColumnExistsAsync(connection, "FamilyGroups", "DinnerTime", "TEXT NOT NULL DEFAULT '18:00:00'");
+            await EnsureColumnExistsAsync(connection, "FamilyGroups", "MealPlanCalendarId", "TEXT NULL");
+            await EnsureColumnExistsAsync(connection, "FamilyGroups", "PostalCode", "TEXT NULL");
+            await EnsureColumnExistsAsync(connection, "ShoppingListItems", "BestOfferMarket", "TEXT NULL");
+            await EnsureColumnExistsAsync(connection, "ShoppingListItems", "BestOfferTitle", "TEXT NULL");
+            await EnsureColumnExistsAsync(connection, "ShoppingListItems", "BestOfferPrice", "TEXT NULL");
+            await EnsureColumnExistsAsync(connection, "ShoppingListItems", "BestOfferUrl", "TEXT NULL");
+            await EnsureColumnExistsAsync(connection, "ShoppingListItems", "BestOfferCheckedAt", "TEXT NULL");
+            await EnsureColumnExistsAsync(connection, "Users", "AppRefreshToken", "TEXT NULL");
+            await EnsureColumnExistsAsync(connection, "Users", "AppRefreshTokenExpiresAt", "TEXT NULL");
+            await EnsureColumnExistsAsync(connection, "FamilyMembers", "IsStudent", "INTEGER NOT NULL DEFAULT 0");
+            await EnsureColumnExistsAsync(connection, "PantryItems", "ReservedQuantity", "TEXT NOT NULL DEFAULT '0'");
+            await EnsureColumnExistsAsync(connection, "PantryItems", "IsPendingPutAway", "INTEGER NOT NULL DEFAULT 0");
+            await EnsureColumnExistsAsync(connection, "PantryItems", "SourceShoppingListItemId", "TEXT NULL");
+            await EnsureColumnExistsAsync(connection, "RecipeIngredients", "GroupName", "TEXT NOT NULL DEFAULT ''");
+            await EnsureColumnExistsAsync(connection, "RecipeIngredients", "SortOrder", "INTEGER NOT NULL DEFAULT 0");
+            await EnsureColumnExistsAsync(connection, "Recipes", "Tips", "TEXT NOT NULL DEFAULT ''");
+            await EnsureColumnExistsAsync(connection, "Recipes", "PersonalNotes", "TEXT NOT NULL DEFAULT ''");
+            await EnsureColumnExistsAsync(connection, "Recipes", "IsThermomix", "INTEGER NOT NULL DEFAULT 0");
+            await EnsureColumnExistsAsync(connection, "RecipeLists", "ForBreakfast", "INTEGER NOT NULL DEFAULT 0");
+            await EnsureColumnExistsAsync(connection, "RecipeLists", "ForLunch", "INTEGER NOT NULL DEFAULT 0");
+            await EnsureColumnExistsAsync(connection, "RecipeLists", "ForDinner", "INTEGER NOT NULL DEFAULT 0");
+            await EnsureShoppingSettingsTablesExistAsync(connection);
+            await EnsureRecipeExtensionsTablesExistAsync(connection);
+            return;
+        }
 
-        Recipe recipePancakes = new()
+        logger.LogInformation("Bestehende SQLite-Datenbank wird auf Familiengruppen- und OAuth-Schema aktualisiert.");
+
+        string defaultGroupId = Guid.NewGuid().ToString();
+        string[] statements =
+        [
+            """
+            CREATE TABLE IF NOT EXISTS "FamilyGroups" (
+                "Id" TEXT NOT NULL CONSTRAINT "PK_FamilyGroups" PRIMARY KEY,
+                "Name" TEXT NOT NULL,
+                "CreatedByUserId" TEXT NOT NULL,
+                "CreatedAt" TEXT NOT NULL,
+                "UpdatedAt" TEXT NULL
+            );
+            """,
+            """
+            CREATE TABLE IF NOT EXISTS "FamilyInvitations" (
+                "Id" TEXT NOT NULL CONSTRAINT "PK_FamilyInvitations" PRIMARY KEY,
+                "FamilyGroupId" TEXT NOT NULL,
+                "Email" TEXT NOT NULL,
+                "InvitedByUserId" TEXT NOT NULL,
+                "Token" TEXT NOT NULL,
+                "IsAccepted" INTEGER NOT NULL,
+                "AcceptedAt" TEXT NULL,
+                "ExpiresAt" TEXT NOT NULL,
+                "CreatedAt" TEXT NOT NULL,
+                "UpdatedAt" TEXT NULL,
+                CONSTRAINT "FK_FamilyInvitations_FamilyGroups_FamilyGroupId" FOREIGN KEY ("FamilyGroupId") REFERENCES "FamilyGroups" ("Id") ON DELETE CASCADE
+            );
+            """,
+            """
+            CREATE UNIQUE INDEX IF NOT EXISTS "IX_FamilyInvitations_Token" ON "FamilyInvitations" ("Token");
+            """,
+            """
+            CREATE TABLE IF NOT EXISTS "LinkedCalendars" (
+                "Id" TEXT NOT NULL CONSTRAINT "PK_LinkedCalendars" PRIMARY KEY,
+                "FamilyGroupId" TEXT NOT NULL,
+                "OwnerUserId" TEXT NOT NULL,
+                "FamilyMemberId" TEXT NULL,
+                "GoogleCalendarId" TEXT NOT NULL,
+                "Name" TEXT NOT NULL,
+                "ColorHex" TEXT NOT NULL,
+                "IsShared" INTEGER NOT NULL,
+                "IsReadOnly" INTEGER NOT NULL,
+                "IsEnabled" INTEGER NOT NULL,
+                "CreatedAt" TEXT NOT NULL,
+                "UpdatedAt" TEXT NULL,
+                CONSTRAINT "FK_LinkedCalendars_FamilyGroups_FamilyGroupId" FOREIGN KEY ("FamilyGroupId") REFERENCES "FamilyGroups" ("Id") ON DELETE CASCADE,
+                CONSTRAINT "FK_LinkedCalendars_Users_OwnerUserId" FOREIGN KEY ("OwnerUserId") REFERENCES "Users" ("Id") ON DELETE CASCADE,
+                CONSTRAINT "FK_LinkedCalendars_FamilyMembers_FamilyMemberId" FOREIGN KEY ("FamilyMemberId") REFERENCES "FamilyMembers" ("Id") ON DELETE SET NULL
+            );
+            """,
+            $"INSERT INTO \"FamilyGroups\" (\"Id\", \"Name\", \"CreatedByUserId\", \"CreatedAt\") VALUES ('{defaultGroupId}', 'Meine Familie', '00000000-0000-0000-0000-000000000000', '{DateTime.UtcNow:O}');",
+            $"ALTER TABLE \"Users\" ADD COLUMN \"FamilyGroupId\" TEXT NULL;",
+            $"ALTER TABLE \"Users\" ADD COLUMN \"GoogleSubjectId\" TEXT NULL;",
+            $"ALTER TABLE \"Users\" ADD COLUMN \"GoogleAccessToken\" TEXT NULL;",
+            $"ALTER TABLE \"Users\" ADD COLUMN \"GoogleRefreshToken\" TEXT NULL;",
+            $"ALTER TABLE \"Users\" ADD COLUMN \"GoogleTokenExpiresAt\" TEXT NULL;",
+            $"UPDATE \"Users\" SET \"FamilyGroupId\" = '{defaultGroupId}' WHERE \"FamilyGroupId\" IS NULL;",
+            $"ALTER TABLE \"FamilyMembers\" ADD COLUMN \"FamilyGroupId\" TEXT NOT NULL DEFAULT '{defaultGroupId}';",
+            $"ALTER TABLE \"CalendarEvents\" ADD COLUMN \"FamilyGroupId\" TEXT NOT NULL DEFAULT '{defaultGroupId}';",
+            $"ALTER TABLE \"CalendarEvents\" ADD COLUMN \"LinkedCalendarId\" TEXT NULL;",
+            $"ALTER TABLE \"CalendarEvents\" ADD COLUMN \"ColorHex\" TEXT NULL;",
+            $"ALTER TABLE \"ShoppingListItems\" ADD COLUMN \"FamilyGroupId\" TEXT NOT NULL DEFAULT '{defaultGroupId}';",
+            $"ALTER TABLE \"PantryItems\" ADD COLUMN \"FamilyGroupId\" TEXT NOT NULL DEFAULT '{defaultGroupId}';",
+            $"ALTER TABLE \"Recipes\" ADD COLUMN \"FamilyGroupId\" TEXT NOT NULL DEFAULT '{defaultGroupId}';",
+            $"ALTER TABLE \"MealPlans\" ADD COLUMN \"FamilyGroupId\" TEXT NOT NULL DEFAULT '{defaultGroupId}';",
+            $"ALTER TABLE \"TimetableEntries\" ADD COLUMN \"FamilyGroupId\" TEXT NOT NULL DEFAULT '{defaultGroupId}';"
+        ];
+
+        foreach (string sql in statements)
         {
-            Title = "Fluffige Pfannkuchen",
-            Description = "Goldgelbe Pfannkuchen nach Omas Rezept – perfekt für das Familien-Wochenende.",
-            Category = RecipeCategory.MainDish,
-            Servings = 4,
-            PreparationTimeMinutes = 10,
-            CookingTimeMinutes = 20,
-            Instructions = "1. Mehl, Milch, Eier und eine Prise Salz zu einem glatten Teig verrühren.\n2. Den Teig 10 Minuten ruhen lassen.\n3. In einer Pfanne mit etwas Butter portionsweise goldbraun backen.",
-            SourceUrl = "https://www.lecker.de/pfannkuchen-grundrezept",
-            SourceType = RecipeSourceType.Manual,
-            TimesCooked = 8,
-            LastCookedDate = DateTime.UtcNow.AddDays(-7)
-        };
-        recipePancakes.Ingredients.AddRange([
-            new RecipeIngredient { Name = "Mehl", Quantity = 400, Unit = "g" },
-            new RecipeIngredient { Name = "Milch", Quantity = 500, Unit = "ml" },
-            new RecipeIngredient { Name = "Eier", Quantity = 4, Unit = "Stk" }
-        ]);
+            using var cmd = connection.CreateCommand();
+            cmd.CommandText = sql;
+            await cmd.ExecuteNonQueryAsync();
+        }
+    }
 
-        Recipe recipeLasagne = new()
+    private static async Task EnsureColumnExistsAsync(
+        System.Data.Common.DbConnection connection,
+        string tableName,
+        string columnName,
+        string columnDefinition)
+    {
+        using var checkCmd = connection.CreateCommand();
+        checkCmd.CommandText = $"SELECT COUNT(*) FROM pragma_table_info('{tableName}') WHERE name='{columnName}';";
+        long exists = Convert.ToInt64(await checkCmd.ExecuteScalarAsync());
+        if (exists > 0)
         {
-            Title = "Gemüse-Lasagne",
-            Description = "Überbackener Auflauf mit Zucchini, Möhren, Tomaten und Béchamelsauce.",
-            Category = RecipeCategory.MainDish,
-            Servings = 6,
-            PreparationTimeMinutes = 30,
-            CookingTimeMinutes = 40,
-            Instructions = "1. Gemüse in dünne Scheiben schneiden und anbraten.\n2. Béchamelsauce zubereiten.\n3. Abwechselnd Lasagneplatten, Gemüse, Tomatensauce und Béchamel schichten.\n4. Mit Käse bestreuen und bei 180°C 35-40 Minuten backen.",
-            SourceUrl = "https://www.chefkoch.de/rezepte/gemuese-lasagne",
-            SourceType = RecipeSourceType.Manual,
-            TimesCooked = 1,
-            LastCookedDate = DateTime.UtcNow.AddDays(-45)
-        };
-        recipeLasagne.Ingredients.AddRange([
-            new RecipeIngredient { Name = "Lasagneplatten", Quantity = 250, Unit = "g" },
-            new RecipeIngredient { Name = "Passierte Tomaten", Quantity = 500, Unit = "g" },
-            new RecipeIngredient { Name = "Zucchini", Quantity = 2, Unit = "Stk" },
-            new RecipeIngredient { Name = "Käse gerieben", Quantity = 200, Unit = "g" }
-        ]);
+            return;
+        }
 
-        Recipe recipeSalmon = new()
+        using var alterCmd = connection.CreateCommand();
+        alterCmd.CommandText = $"ALTER TABLE \"{tableName}\" ADD COLUMN \"{columnName}\" {columnDefinition};";
+        await alterCmd.ExecuteNonQueryAsync();
+    }
+
+    private static async Task EnsureShoppingSettingsTablesExistAsync(System.Data.Common.DbConnection connection)
+    {
+        string[] statements =
+        [
+            """
+            CREATE TABLE IF NOT EXISTS "ShoppingCategories" (
+                "Id" TEXT NOT NULL CONSTRAINT "PK_ShoppingCategories" PRIMARY KEY,
+                "FamilyGroupId" TEXT NOT NULL,
+                "Name" TEXT NOT NULL,
+                "DefaultSortOrder" INTEGER NOT NULL,
+                "CreatedAt" TEXT NOT NULL,
+                "UpdatedAt" TEXT NULL
+            );
+            """,
+            """
+            CREATE TABLE IF NOT EXISTS "Supermarkets" (
+                "Id" TEXT NOT NULL CONSTRAINT "PK_Supermarkets" PRIMARY KEY,
+                "FamilyGroupId" TEXT NOT NULL,
+                "Name" TEXT NOT NULL,
+                "CreatedAt" TEXT NOT NULL,
+                "UpdatedAt" TEXT NULL
+            );
+            """,
+            """
+            CREATE TABLE IF NOT EXISTS "SupermarketCategoryOrders" (
+                "Id" TEXT NOT NULL CONSTRAINT "PK_SupermarketCategoryOrders" PRIMARY KEY,
+                "SupermarketId" TEXT NOT NULL,
+                "CategoryId" TEXT NOT NULL,
+                "SortOrder" INTEGER NOT NULL,
+                "CreatedAt" TEXT NOT NULL,
+                "UpdatedAt" TEXT NULL,
+                CONSTRAINT "FK_SupermarketCategoryOrders_Supermarkets_SupermarketId" FOREIGN KEY ("SupermarketId") REFERENCES "Supermarkets" ("Id") ON DELETE CASCADE,
+                CONSTRAINT "FK_SupermarketCategoryOrders_ShoppingCategories_CategoryId" FOREIGN KEY ("CategoryId") REFERENCES "ShoppingCategories" ("Id") ON DELETE CASCADE
+            );
+            """
+        ];
+
+        foreach (string sql in statements)
         {
-            Title = "Lachsfilet mit Ofengemüse",
-            Description = "Saftiger Lachs auf mediterranem Blechgemüse mit Kräutern und Zitrone.",
-            Category = RecipeCategory.MainDish,
-            Servings = 4,
-            PreparationTimeMinutes = 15,
-            CookingTimeMinutes = 25,
-            Instructions = "1. Paprika, Zucchini und Kartoffeln würfeln und auf dem Blech verteilen.\n2. Mit Olivenöl und Meersalz marinieren und 15 Minuten vorbacken.\n3. Lachsfilets auf das Gemüse legen und weitere 12 Minuten garen.",
-            SourceUrl = "https://www.chefkoch.de/rezepte/lachs-ofengemuese",
-            SourceType = RecipeSourceType.Manual,
-            TimesCooked = 0,
-            LastCookedDate = null // Nie gekocht -> Höchste Priorität in Essensplanung!
-        };
-        recipeSalmon.Ingredients.AddRange([
-            new RecipeIngredient { Name = "Lachsfilet", Quantity = 600, Unit = "g" },
-            new RecipeIngredient { Name = "Kartoffeln", Quantity = 600, Unit = "g" },
-            new RecipeIngredient { Name = "Olivenöl", Quantity = 40, Unit = "ml" }
-        ]);
+            using var cmd = connection.CreateCommand();
+            cmd.CommandText = sql;
+            await cmd.ExecuteNonQueryAsync();
+        }
+    }
 
-        context.Recipes.AddRange(recipeSpaghetti, recipeCurry, recipePancakes, recipeLasagne, recipeSalmon);
-        await context.SaveChangesAsync();
-        #endregion
+    private static async Task EnsureRecipeExtensionsTablesExistAsync(System.Data.Common.DbConnection connection)
+    {
+        string[] statements =
+        [
+            """
+            CREATE TABLE IF NOT EXISTS "RecipeSteps" (
+                "Id" TEXT NOT NULL CONSTRAINT "PK_RecipeSteps" PRIMARY KEY,
+                "RecipeId" TEXT NOT NULL,
+                "StepNumber" INTEGER NOT NULL,
+                "GroupName" TEXT NOT NULL DEFAULT '',
+                "Instruction" TEXT NOT NULL,
+                "ThermomixSettings" TEXT NULL,
+                "CreatedAt" TEXT NOT NULL,
+                "UpdatedAt" TEXT NULL,
+                CONSTRAINT "FK_RecipeSteps_Recipes_RecipeId" FOREIGN KEY ("RecipeId") REFERENCES "Recipes" ("Id") ON DELETE CASCADE
+            );
+            """,
+            """
+            CREATE TABLE IF NOT EXISTS "RecipeLists" (
+                "Id" TEXT NOT NULL CONSTRAINT "PK_RecipeLists" PRIMARY KEY,
+                "FamilyGroupId" TEXT NOT NULL,
+                "Name" TEXT NOT NULL,
+                "ColorHex" TEXT NOT NULL DEFAULT '#4CAF50',
+                "Description" TEXT NOT NULL DEFAULT '',
+                "CreatedAt" TEXT NOT NULL,
+                "UpdatedAt" TEXT NULL
+            );
+            """,
+            """
+            CREATE TABLE IF NOT EXISTS "RecipeListEntries" (
+                "Id" TEXT NOT NULL CONSTRAINT "PK_RecipeListEntries" PRIMARY KEY,
+                "RecipeListId" TEXT NOT NULL,
+                "RecipeId" TEXT NOT NULL,
+                "CreatedAt" TEXT NOT NULL,
+                "UpdatedAt" TEXT NULL,
+                CONSTRAINT "FK_RecipeListEntries_RecipeLists_RecipeListId" FOREIGN KEY ("RecipeListId") REFERENCES "RecipeLists" ("Id") ON DELETE CASCADE,
+                CONSTRAINT "FK_RecipeListEntries_Recipes_RecipeId" FOREIGN KEY ("RecipeId") REFERENCES "Recipes" ("Id") ON DELETE CASCADE
+            );
+            """,
+            """
+            CREATE UNIQUE INDEX IF NOT EXISTS "IX_RecipeListEntries_RecipeListId_RecipeId"
+                ON "RecipeListEntries" ("RecipeListId", "RecipeId");
+            """,
+            """
+            CREATE TABLE IF NOT EXISTS "RecipeLinks" (
+                "Id" TEXT NOT NULL CONSTRAINT "PK_RecipeLinks" PRIMARY KEY,
+                "ParentRecipeId" TEXT NOT NULL,
+                "ChildRecipeId" TEXT NOT NULL,
+                "SortOrder" INTEGER NOT NULL DEFAULT 0,
+                "CreatedAt" TEXT NOT NULL,
+                "UpdatedAt" TEXT NULL,
+                CONSTRAINT "FK_RecipeLinks_Recipes_ParentRecipeId" FOREIGN KEY ("ParentRecipeId") REFERENCES "Recipes" ("Id") ON DELETE CASCADE,
+                CONSTRAINT "FK_RecipeLinks_Recipes_ChildRecipeId" FOREIGN KEY ("ChildRecipeId") REFERENCES "Recipes" ("Id") ON DELETE CASCADE
+            );
+            """,
+            """
+            CREATE UNIQUE INDEX IF NOT EXISTS "IX_RecipeLinks_ParentRecipeId_ChildRecipeId"
+                ON "RecipeLinks" ("ParentRecipeId", "ChildRecipeId");
+            """,
+            """
+            CREATE TABLE IF NOT EXISTS "MeasurementUnits" (
+                "Id" TEXT NOT NULL CONSTRAINT "PK_MeasurementUnits" PRIMARY KEY,
+                "FamilyGroupId" TEXT NOT NULL,
+                "Name" TEXT NOT NULL,
+                "SortOrder" INTEGER NOT NULL DEFAULT 0,
+                "CreatedAt" TEXT NOT NULL,
+                "UpdatedAt" TEXT NULL
+            );
+            """,
+            """
+            CREATE UNIQUE INDEX IF NOT EXISTS "IX_MeasurementUnits_FamilyGroupId_Name"
+                ON "MeasurementUnits" ("FamilyGroupId", "Name");
+            """,
+            """
+            CREATE TABLE IF NOT EXISTS "RecipeRatings" (
+                "Id" TEXT NOT NULL CONSTRAINT "PK_RecipeRatings" PRIMARY KEY,
+                "RecipeId" TEXT NOT NULL,
+                "FamilyMemberId" TEXT NOT NULL,
+                "Stars" INTEGER NOT NULL DEFAULT 0,
+                "CreatedAt" TEXT NOT NULL,
+                "UpdatedAt" TEXT NULL,
+                CONSTRAINT "FK_RecipeRatings_Recipes_RecipeId" FOREIGN KEY ("RecipeId") REFERENCES "Recipes" ("Id") ON DELETE CASCADE,
+                CONSTRAINT "FK_RecipeRatings_FamilyMembers_FamilyMemberId" FOREIGN KEY ("FamilyMemberId") REFERENCES "FamilyMembers" ("Id") ON DELETE CASCADE
+            );
+            """,
+            """
+            CREATE UNIQUE INDEX IF NOT EXISTS "IX_RecipeRatings_RecipeId_FamilyMemberId"
+                ON "RecipeRatings" ("RecipeId", "FamilyMemberId");
+            """,
+            """
+            CREATE TABLE IF NOT EXISTS "MealPlanDayAbsences" (
+                "Id" TEXT NOT NULL CONSTRAINT "PK_MealPlanDayAbsences" PRIMARY KEY,
+                "MealPlanId" TEXT NOT NULL,
+                "DayOfWeek" INTEGER NOT NULL,
+                "FamilyMemberId" TEXT NOT NULL,
+                "CreatedAt" TEXT NOT NULL,
+                "UpdatedAt" TEXT NULL,
+                CONSTRAINT "FK_MealPlanDayAbsences_MealPlans_MealPlanId" FOREIGN KEY ("MealPlanId") REFERENCES "MealPlans" ("Id") ON DELETE CASCADE,
+                CONSTRAINT "FK_MealPlanDayAbsences_FamilyMembers_FamilyMemberId" FOREIGN KEY ("FamilyMemberId") REFERENCES "FamilyMembers" ("Id") ON DELETE CASCADE
+            );
+            """,
+            """
+            CREATE UNIQUE INDEX IF NOT EXISTS "IX_MealPlanDayAbsences_MealPlanId_DayOfWeek_FamilyMemberId"
+                ON "MealPlanDayAbsences" ("MealPlanId", "DayOfWeek", "FamilyMemberId");
+            """
+        ];
 
-        #region 4. Vorratskammer
-        context.PantryItems.AddRange([
-            new PantryItem { Name = "Spaghetti", Quantity = 1000, Unit = "g", Category = "Nudeln & Getreide", Location = StorageLocation.Pantry, MinimumQuantity = 500 },
-            new PantryItem { Name = "Hackfleisch", Quantity = 0, Unit = "g", Category = "Fleisch", Location = StorageLocation.Fridge, MinimumQuantity = 500 },
-            new PantryItem { Name = "Passierte Tomaten", Quantity = 1200, Unit = "g", Category = "Konserven", Location = StorageLocation.Pantry, MinimumQuantity = 400 },
-            new PantryItem { Name = "Olivenöl", Quantity = 750, Unit = "ml", Category = "Öle & Essig", Location = StorageLocation.Pantry, MinimumQuantity = 200 },
-            new PantryItem { Name = "Zwiebeln", Quantity = 5, Unit = "Stk", Category = "Gemüse", Location = StorageLocation.Pantry, MinimumQuantity = 2 },
-            new PantryItem { Name = "Mehl", Quantity = 1500, Unit = "g", Category = "Backzutaten", Location = StorageLocation.Pantry, MinimumQuantity = 500 },
-            new PantryItem { Name = "Milch", Quantity = 2000, Unit = "ml", Category = "Milchprodukte", Location = StorageLocation.Fridge, MinimumQuantity = 1000 },
-            new PantryItem { Name = "Eier", Quantity = 8, Unit = "Stk", Category = "Milchprodukte", Location = StorageLocation.Fridge, MinimumQuantity = 4 },
-            new PantryItem { Name = "Basmatireis", Quantity = 150, Unit = "g", Category = "Nudeln & Getreide", Location = StorageLocation.Pantry, MinimumQuantity = 500 }, // Low stock!
-            new PantryItem { Name = "Kokosmilch", Quantity = 800, Unit = "ml", Category = "Konserven", Location = StorageLocation.Pantry, MinimumQuantity = 400 }
-        ]);
-        await context.SaveChangesAsync();
-        #endregion
-
-        #region 5. Einkaufsliste
-        context.ShoppingListItems.AddRange([
-            new ShoppingListItem { Name = "Frische Petersilie", Quantity = 1, Unit = "Bund", Category = "Kräuter", IsPurchased = false, AssignedFamilyMemberId = soeren.Id },
-            new ShoppingListItem { Name = "Parmesan", Quantity = 200, Unit = "g", Category = "Milchprodukte", IsPurchased = false, AssignedFamilyMemberId = janina.Id },
-            new ShoppingListItem { Name = "Hähnchenbrust", Quantity = 500, Unit = "g", Category = "Fleisch", IsPurchased = false, AssignedFamilyMemberId = soeren.Id },
-            new ShoppingListItem { Name = "Äpfel", Quantity = 1.5m, Unit = "kg", Category = "Obst", IsPurchased = false, AssignedFamilyMemberId = janina.Id },
-            new ShoppingListItem { Name = "Butter", Quantity = 250, Unit = "g", Category = "Milchprodukte", IsPurchased = true, PurchasedAt = DateTime.UtcNow.AddHours(-2) }
-        ]);
-        await context.SaveChangesAsync();
-        #endregion
-
-        #region 6. Terminkalender
-        DateTime today = DateTime.UtcNow.Date;
-
-        context.CalendarEvents.AddRange([
-            new CalendarEvent
-            {
-                Title = "Elternabend Grundschule",
-                Description = "Klassenpflegschaftssitzung 3b",
-                Location = "Grundschule Sonnenschein, Raum 12",
-                StartTime = today.AddHours(19),
-                EndTime = today.AddHours(21),
-                IsAllDay = false,
-                FamilyMemberId = janina.Id,
-                SyncStatus = GoogleSyncStatus.Synced
-            },
-            new CalendarEvent
-            {
-                Title = "Fußballtraining Leon",
-                Description = "D-Jugend Training Kunstrasen",
-                Location = "Sportplatz Waldstraße",
-                StartTime = today.AddDays(1).AddHours(16).AddMinutes(30),
-                EndTime = today.AddDays(1).AddHours(18),
-                IsAllDay = false,
-                FamilyMemberId = leon.Id,
-                SyncStatus = GoogleSyncStatus.Synced
-            },
-            new CalendarEvent
-            {
-                Title = "Klavierunterricht Mia",
-                Description = "Wöchentliche Unterrichtsstunde",
-                Location = "Musikschule Klangart",
-                StartTime = today.AddDays(2).AddHours(15),
-                EndTime = today.AddDays(2).AddHours(16),
-                IsAllDay = false,
-                FamilyMemberId = mia.Id,
-                SyncStatus = GoogleSyncStatus.Synced
-            },
-            new CalendarEvent
-            {
-                Title = "Wocheneinkauf & Vorräte auffüllen",
-                Description = "Großeinkauf für die Woche",
-                Location = "Supermarkt",
-                StartTime = today.AddDays(3).AddHours(9),
-                EndTime = today.AddDays(3).AddHours(11),
-                IsAllDay = false,
-                FamilyMemberId = soeren.Id,
-                SyncStatus = GoogleSyncStatus.Synced
-            }
-        ]);
-        await context.SaveChangesAsync();
-        #endregion
-
-        #region 7. Stundenplan
-        context.TimetableEntries.AddRange([
-            // Leon (Montag)
-            new TimetableEntry { FamilyMemberId = leon.Id, DayOfWeek = DayOfWeek.Monday, PeriodNumber = 1, StartTime = new TimeSpan(8, 0, 0), EndTime = new TimeSpan(8, 45, 0), Subject = "Mathematik", Room = "R102", Teacher = "Fr. Schmidt", ColorHex = "#2196F3" },
-            new TimetableEntry { FamilyMemberId = leon.Id, DayOfWeek = DayOfWeek.Monday, PeriodNumber = 2, StartTime = new TimeSpan(8, 50, 0), EndTime = new TimeSpan(9, 35, 0), Subject = "Deutsch", Room = "R102", Teacher = "Hr. Weber", ColorHex = "#4CAF50" },
-            new TimetableEntry { FamilyMemberId = leon.Id, DayOfWeek = DayOfWeek.Monday, PeriodNumber = 3, StartTime = new TimeSpan(9, 55, 0), EndTime = new TimeSpan(10, 40, 0), Subject = "Sachunterricht", Room = "R102", Teacher = "Fr. Schmidt", ColorHex = "#FF9800" },
-            new TimetableEntry { FamilyMemberId = leon.Id, DayOfWeek = DayOfWeek.Monday, PeriodNumber = 4, StartTime = new TimeSpan(10, 45, 0), EndTime = new TimeSpan(11, 30, 0), Subject = "Sport", Room = "Turnhalle", Teacher = "Hr. Fischer", ColorHex = "#E91E63" },
-            // Leon (Dienstag)
-            new TimetableEntry { FamilyMemberId = leon.Id, DayOfWeek = DayOfWeek.Tuesday, PeriodNumber = 1, StartTime = new TimeSpan(8, 0, 0), EndTime = new TimeSpan(8, 45, 0), Subject = "Englisch", Room = "R102", Teacher = "Fr. Miller", ColorHex = "#9C27B0" },
-            new TimetableEntry { FamilyMemberId = leon.Id, DayOfWeek = DayOfWeek.Tuesday, PeriodNumber = 2, StartTime = new TimeSpan(8, 50, 0), EndTime = new TimeSpan(9, 35, 0), Subject = "Mathematik", Room = "R102", Teacher = "Fr. Schmidt", ColorHex = "#2196F3" },
-            new TimetableEntry { FamilyMemberId = leon.Id, DayOfWeek = DayOfWeek.Tuesday, PeriodNumber = 3, StartTime = new TimeSpan(9, 55, 0), EndTime = new TimeSpan(10, 40, 0), Subject = "Kunst", Room = "Kunstraum", Teacher = "Fr. Braun", ColorHex = "#00BCD4" },
-            // Mia (Montag)
-            new TimetableEntry { FamilyMemberId = mia.Id, DayOfWeek = DayOfWeek.Monday, PeriodNumber = 1, StartTime = new TimeSpan(8, 15, 0), EndTime = new TimeSpan(9, 0, 0), Subject = "Deutsch", Room = "R005", Teacher = "Fr. Sommer", ColorHex = "#4CAF50" },
-            new TimetableEntry { FamilyMemberId = mia.Id, DayOfWeek = DayOfWeek.Monday, PeriodNumber = 2, StartTime = new TimeSpan(9, 5, 0), EndTime = new TimeSpan(9, 50, 0), Subject = "Musik", Room = "Musikraum", Teacher = "Hr. Ton", ColorHex = "#E91E63" }
-        ]);
-        await context.SaveChangesAsync();
-        #endregion
-
-        #region 8. Essensplan der aktuellen Woche
-        int currentYear = today.Year;
-        int currentWeek = CultureInfo.CurrentCulture.Calendar.GetWeekOfYear(today, CalendarWeekRule.FirstFourDayWeek, DayOfWeek.Monday);
-
-        MealPlan currentPlan = new()
+        foreach (string sql in statements)
         {
-            Year = currentYear,
-            CalendarWeek = currentWeek,
-            StartDate = today.AddDays(-((int)today.DayOfWeek - 1)),
-            EndDate = today.AddDays(7 - (int)today.DayOfWeek),
-            Notes = $"Wochenplan KW {currentWeek}"
-        };
-
-        currentPlan.Items.AddRange([
-            new MealPlanItem { Date = today, DayOfWeek = today.DayOfWeek, MealType = MealType.Dinner, RecipeId = recipeSpaghetti.Id, CustomTitle = recipeSpaghetti.Title, Servings = 4, IsCooked = false },
-            new MealPlanItem { Date = today.AddDays(1), DayOfWeek = today.AddDays(1).DayOfWeek, MealType = MealType.Dinner, RecipeId = recipeCurry.Id, CustomTitle = recipeCurry.Title, Servings = 4, IsCooked = false },
-            new MealPlanItem { Date = today.AddDays(2), DayOfWeek = today.AddDays(2).DayOfWeek, MealType = MealType.Dinner, RecipeId = recipePancakes.Id, CustomTitle = recipePancakes.Title, Servings = 4, IsCooked = false }
-        ]);
-
-        context.MealPlans.Add(currentPlan);
-        await context.SaveChangesAsync();
-        #endregion
-
-        logger.LogInformation("Beispieldaten erfolgreich initialisiert.");
+            using var cmd = connection.CreateCommand();
+            cmd.CommandText = sql;
+            await cmd.ExecuteNonQueryAsync();
+        }
     }
 }

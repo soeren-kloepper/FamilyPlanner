@@ -8,6 +8,12 @@ namespace FamilyPlanner.Domain.Entities;
 /// </summary>
 public sealed class CalendarEvent : BaseEntity
 {
+    public Guid FamilyGroupId { get; set; }
+
+    public Guid? LinkedCalendarId { get; set; }
+
+    public LinkedCalendar? LinkedCalendar { get; set; }
+
     public string Title { get; set; } = string.Empty;
 
     public string Description { get; set; } = string.Empty;
@@ -24,7 +30,11 @@ public sealed class CalendarEvent : BaseEntity
 
     public FamilyMember? FamilyMember { get; set; }
 
+    public Guid? MealPlanItemId { get; set; }
+
     public string? GoogleEventId { get; set; }
+
+    public string? ColorHex { get; set; }
 
     public GoogleSyncStatus SyncStatus { get; set; } = GoogleSyncStatus.LocalOnly;
 

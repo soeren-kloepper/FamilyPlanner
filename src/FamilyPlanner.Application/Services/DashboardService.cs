@@ -9,6 +9,7 @@ namespace FamilyPlanner.Application.Services;
 public sealed class DashboardService : IDashboardService
 {
     private readonly IAppDbContext _db;
+    private readonly ICurrentUserContext _currentUser;
     private readonly IShoppingListService _shoppingListService;
     private readonly ICalendarService _calendarService;
     private readonly IPantryService _pantryService;
@@ -16,12 +17,14 @@ public sealed class DashboardService : IDashboardService
 
     public DashboardService(
         IAppDbContext db,
+        ICurrentUserContext currentUser,
         IShoppingListService shoppingListService,
         ICalendarService calendarService,
         IPantryService pantryService,
         ILogger<DashboardService> logger)
     {
         _db = db;
+        _currentUser = currentUser;
         _shoppingListService = shoppingListService;
         _calendarService = calendarService;
         _pantryService = pantryService;
@@ -30,6 +33,7 @@ public sealed class DashboardService : IDashboardService
 
     public async Task<DashboardSummaryDto> GetSummaryAsync(CancellationToken cancellationToken = default)
     {
+        Guid groupId = _currentUser.GetRequiredFamilyGroupId();
         _logger.LogInformation("Dashboard-Zusammenfassung wird geladen.");
 
         DateTime now = DateTime.UtcNow;
@@ -57,7 +61,7 @@ public sealed class DashboardService : IDashboardService
             .Include(p => p.Items)
                 .ThenInclude(i => i.Recipe)
             .AsNoTracking()
-            .FirstOrDefaultAsync(p => p.Year == currentYear && p.CalendarWeek == currentWeek, cancellationToken);
+            .FirstOrDefaultAsync(p => p.FamilyGroupId == groupId && p.Year == currentYear && p.CalendarWeek == currentWeek, cancellationToken);
 
         int plannedMealsCount = currentMealPlan?.Items.Count ?? 0;
         List<MealPlanItemDto> upcomingMeals = [];
@@ -82,8 +86,8 @@ public sealed class DashboardService : IDashboardService
             }
         }
 
-        int totalRecipes = await _db.Recipes.CountAsync(cancellationToken);
-        int activeMembers = await _db.FamilyMembers.CountAsync(m => m.IsActive, cancellationToken);
+        int totalRecipes = await _db.Recipes.CountAsync(r => r.FamilyGroupId == groupId, cancellationToken);
+        int activeMembers = await _db.FamilyMembers.CountAsync(m => m.FamilyGroupId == groupId && m.IsActive, cancellationToken);
 
         return new DashboardSummaryDto(
             OpenShoppingItemsCount: openShoppingCount,

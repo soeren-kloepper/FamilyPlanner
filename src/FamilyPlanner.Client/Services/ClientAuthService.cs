@@ -1,0 +1,194 @@
+using System.Net.Http.Headers;
+using System.Net.Http.Json;
+using Blazored.LocalStorage;
+using FamilyPlanner.Application.DTOs;
+using Microsoft.AspNetCore.Components;
+
+namespace FamilyPlanner.Client.Services;
+
+/// <summary>
+/// Verwaltet JWT-Bearer- und Refresh-Tokens im LocalStorage inklusive automatischem Refresh.
+/// </summary>
+public sealed class ClientAuthService
+{
+    private const string AccessTokenKey = "fp_access_token";
+    private const string RefreshTokenKey = "fp_refresh_token";
+    private const string AccessExpiresKey = "fp_access_expires_at";
+    private const string RefreshExpiresKey = "fp_refresh_expires_at";
+
+    private readonly ILocalStorageService _localStorage;
+    private readonly NavigationManager _navigationManager;
+    private readonly HttpClient _rawHttp;
+    private readonly SemaphoreSlim _refreshLock = new(1, 1);
+
+    public event Action? OnAuthStateChanged;
+
+    public ClientAuthService(ILocalStorageService localStorage, NavigationManager navigationManager)
+    {
+        _localStorage = localStorage;
+        _navigationManager = navigationManager;
+        _rawHttp = new HttpClient { BaseAddress = new Uri(navigationManager.BaseUri) };
+    }
+
+    public async Task<bool> LoginAsync(string email, string password, bool keepLoggedIn)
+    {
+        var response = await _rawHttp.PostAsJsonAsync("api/auth/login", new LoginRequestDto(email, password, keepLoggedIn));
+        if (!response.IsSuccessStatusCode)
+        {
+            return false;
+        }
+
+        AuthTokenResponseDto? tokens = await response.Content.ReadFromJsonAsync<AuthTokenResponseDto>();
+        if (tokens is null)
+        {
+            return false;
+        }
+
+        await SaveTokensAsync(tokens);
+        OnAuthStateChanged?.Invoke();
+        return true;
+    }
+
+    public async Task<InvitationInfoDto> GetInvitationInfoAsync(string token)
+    {
+        return await _rawHttp.GetFromJsonAsync<InvitationInfoDto>($"api/auth/invitation/{Uri.EscapeDataString(token)}")
+            ?? new InvitationInfoDto(false);
+    }
+
+    public async Task<(bool Success, string? Error)> AcceptInvitationAsync(
+        string token,
+        string password,
+        string? firstName,
+        string? lastName)
+    {
+        var response = await _rawHttp.PostAsJsonAsync(
+            "api/auth/accept-invitation",
+            new AcceptInvitationRequestDto(token, password, firstName, lastName));
+
+        if (!response.IsSuccessStatusCode)
+        {
+            string msg = await response.Content.ReadAsStringAsync();
+            return (false, string.IsNullOrWhiteSpace(msg) ? "Einladung konnte nicht angenommen werden." : msg.Trim('"'));
+        }
+
+        AuthTokenResponseDto? tokens = await response.Content.ReadFromJsonAsync<AuthTokenResponseDto>();
+        if (tokens is null)
+        {
+            return (false, "Ungültige Antwort vom Server.");
+        }
+
+        await SaveTokensAsync(tokens);
+        OnAuthStateChanged?.Invoke();
+        return (true, null);
+    }
+
+    public async Task<string?> GetValidAccessTokenAsync()
+    {
+        string? accessToken = await _localStorage.GetItemAsStringAsync(AccessTokenKey);
+        string? refreshToken = await _localStorage.GetItemAsStringAsync(RefreshTokenKey);
+
+        if (string.IsNullOrWhiteSpace(accessToken) || string.IsNullOrWhiteSpace(refreshToken))
+        {
+            return null;
+        }
+
+        DateTime? accessExpiresAt = await _localStorage.GetItemAsync<DateTime?>(AccessExpiresKey);
+        if (accessExpiresAt.HasValue && accessExpiresAt.Value > DateTime.UtcNow.AddMinutes(1))
+        {
+            return accessToken;
+        }
+
+        return await ForceRefreshAsync();
+    }
+
+    public async Task<string?> ForceRefreshAsync()
+    {
+        await _refreshLock.WaitAsync();
+        try
+        {
+            string? refreshToken = await _localStorage.GetItemAsStringAsync(RefreshTokenKey);
+            DateTime? refreshExpiresAt = await _localStorage.GetItemAsync<DateTime?>(RefreshExpiresKey);
+
+            if (string.IsNullOrWhiteSpace(refreshToken) ||
+                (refreshExpiresAt.HasValue && refreshExpiresAt.Value <= DateTime.UtcNow))
+            {
+                await ClearTokensInternalAsync();
+                return null;
+            }
+
+            var response = await _rawHttp.PostAsJsonAsync("api/auth/refresh", new RefreshTokenRequestDto(refreshToken));
+            if (!response.IsSuccessStatusCode)
+            {
+                await ClearTokensInternalAsync();
+                return null;
+            }
+
+            AuthTokenResponseDto? tokens = await response.Content.ReadFromJsonAsync<AuthTokenResponseDto>();
+            if (tokens is null)
+            {
+                await ClearTokensInternalAsync();
+                return null;
+            }
+
+            await SaveTokensAsync(tokens);
+            return tokens.AccessToken;
+        }
+        catch
+        {
+            await ClearTokensInternalAsync();
+            return null;
+        }
+        finally
+        {
+            _refreshLock.Release();
+        }
+    }
+
+    public async Task LogoutAsync()
+    {
+        try
+        {
+            string? accessToken = await _localStorage.GetItemAsStringAsync(AccessTokenKey);
+            if (!string.IsNullOrWhiteSpace(accessToken))
+            {
+                using HttpRequestMessage req = new(HttpMethod.Post, "api/auth/logout");
+                req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", accessToken);
+                await _rawHttp.SendAsync(req);
+            }
+        }
+        catch
+        {
+            // Ignorieren, lokale Tokens werden in jedem Fall gelöscht
+        }
+
+        await HandleSessionExpiredAsync();
+    }
+
+    public async Task HandleSessionExpiredAsync()
+    {
+        await ClearTokensInternalAsync();
+        OnAuthStateChanged?.Invoke();
+
+        string currentUri = _navigationManager.ToBaseRelativePath(_navigationManager.Uri).ToLowerInvariant();
+        if (!currentUri.StartsWith("anmelden") && !currentUri.StartsWith("einladung"))
+        {
+            _navigationManager.NavigateTo("/anmelden", forceLoad: false);
+        }
+    }
+
+    private async Task SaveTokensAsync(AuthTokenResponseDto tokens)
+    {
+        await _localStorage.SetItemAsStringAsync(AccessTokenKey, tokens.AccessToken);
+        await _localStorage.SetItemAsStringAsync(RefreshTokenKey, tokens.RefreshToken);
+        await _localStorage.SetItemAsync(AccessExpiresKey, tokens.AccessTokenExpiresAt);
+        await _localStorage.SetItemAsync(RefreshExpiresKey, tokens.RefreshTokenExpiresAt);
+    }
+
+    private async Task ClearTokensInternalAsync()
+    {
+        await _localStorage.RemoveItemAsync(AccessTokenKey);
+        await _localStorage.RemoveItemAsync(RefreshTokenKey);
+        await _localStorage.RemoveItemAsync(AccessExpiresKey);
+        await _localStorage.RemoveItemAsync(RefreshExpiresKey);
+    }
+}

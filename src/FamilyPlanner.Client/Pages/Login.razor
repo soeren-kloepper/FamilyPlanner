@@ -1,0 +1,120 @@
+@page "/anmelden"
+@layout MainLayout
+@attribute [AllowAnonymous]
+@inject ClientAuthService _authService
+@inject NavigationManager _navigationManager
+
+<PageTitle>Anmelden - FamilyPlanner</PageTitle>
+
+<div class="d-flex justify-center align-center" style="min-height: 70vh;">
+    <MudPaper Elevation="0" Class="pa-8" Style="max-width: 440px; width: 100%; border: 1px solid var(--mud-palette-lines-default); border-radius: 20px;">
+        <div class="text-center mb-6">
+            <div style="background: linear-gradient(135deg, #4CAF50, #2E7D32); border-radius: 16px; width: 56px; height: 56px; display: inline-flex; align-items: center; justify-content: center; box-shadow: 0 4px 15px rgba(76,175,80,0.3);" class="mb-3">
+                <MudIcon Icon="@Icons.Material.Filled.FamilyRestroom" Style="color: white; font-size: 32px;" />
+            </div>
+            <MudText Typo="Typo.h5" Style="font-weight: 700;">FamilyPlanner</MudText>
+            <MudText Typo="Typo.body2" Color="Color.Secondary">Melden Sie sich mit Ihrer E-Mail-Adresse und Ihrem Passwort an</MudText>
+        </div>
+
+        @if (!string.IsNullOrWhiteSpace(_errorMessage))
+        {
+            <MudAlert Severity="Severity.Error" Class="mb-4" Variant="Variant.Filled" Elevation="0">
+                @_errorMessage
+            </MudAlert>
+        }
+
+        <EditForm Model="@_loginModel" OnValidSubmit="@HandleLoginAsync">
+            <MudTextField @bind-Value="@_loginModel.Email"
+                          Label="E-Mail-Adresse"
+                          InputType="InputType.Email"
+                          Required="true"
+                          Variant="Variant.Outlined"
+                          Class="mb-3" />
+
+            <MudTextField @bind-Value="@_loginModel.Password"
+                          Label="Passwort"
+                          InputType="InputType.Password"
+                          Required="true"
+                          Variant="Variant.Outlined"
+                          Class="mb-3" />
+
+            <MudCheckBox T="bool" @bind-Value="@_loginModel.KeepLoggedIn"
+                         Label="Angemeldet bleiben (30 Tage)"
+                         Color="Color.Success"
+                         Class="mb-4" />
+
+            <MudButton ButtonType="ButtonType.Submit"
+                       Variant="Variant.Filled"
+                       Color="Color.Success"
+                       FullWidth="true"
+                       Size="Size.Large"
+                       Disabled="@_isSubmitting"
+                       Style="border-radius: 12px; font-weight: 600; padding: 12px;">
+                @(_isSubmitting ? "Anmeldung läuft..." : "Anmelden")
+            </MudButton>
+        </EditForm>
+
+        <div class="mt-5 pa-3 text-center" style="background-color: var(--mud-palette-background); border-radius: 10px; border: 1px dashed var(--mud-palette-lines-default);">
+            <MudText Typo="Typo.caption" Color="Color.Secondary" Style="display: block;">
+                Zugänge werden über die Familienverwaltung per Einladungslink eingerichtet.
+            </MudText>
+            <MudText Typo="Typo.caption" Style="color: #81c784; font-family: monospace;">
+                Standard-Admin: admin@familyplanner.local / Admin123!
+            </MudText>
+        </div>
+    </MudPaper>
+</div>
+
+@code {
+    private sealed class LoginFormModel
+    {
+        public string Email { get; set; } = string.Empty;
+        public string Password { get; set; } = string.Empty;
+        public bool KeepLoggedIn { get; set; } = true;
+    }
+
+    private readonly LoginFormModel _loginModel = new();
+    private bool _isSubmitting = false;
+    private string? _errorMessage;
+
+    protected override async Task OnInitializedAsync()
+    {
+        string? token = await _authService.GetValidAccessTokenAsync();
+        if (!string.IsNullOrWhiteSpace(token))
+        {
+            _navigationManager.NavigateTo("/");
+        }
+    }
+
+    private async Task HandleLoginAsync()
+    {
+        _errorMessage = null;
+        if (string.IsNullOrWhiteSpace(_loginModel.Email) || string.IsNullOrWhiteSpace(_loginModel.Password))
+        {
+            _errorMessage = "Bitte geben Sie E-Mail-Adresse und Passwort ein.";
+            return;
+        }
+
+        _isSubmitting = true;
+        try
+        {
+            bool success = await _authService.LoginAsync(
+                _loginModel.Email.Trim(),
+                _loginModel.Password,
+                _loginModel.KeepLoggedIn);
+
+            if (success)
+            {
+                _navigationManager.NavigateTo("/");
+            }
+            else
+            {
+                _errorMessage = "Anmeldung fehlgeschlagen. Bitte überprüfen Sie E-Mail und Passwort.";
+            }
+        }
+        finally
+        {
+            _isSubmitting = false;
+        }
+    }
+}

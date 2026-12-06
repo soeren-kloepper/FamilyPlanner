@@ -16,8 +16,8 @@ public sealed class ShoppingListServiceTests
     public ShoppingListServiceTests()
     {
         _db = TestDbContextFactory.Create();
-        _pantryService = new PantryService(_db, NullLogger<PantryService>.Instance);
-        _shoppingListService = new ShoppingListService(_db, NullLogger<ShoppingListService>.Instance);
+        _pantryService = new PantryService(_db, TestCurrentUserContext.Default, NullLogger<PantryService>.Instance);
+        _shoppingListService = new ShoppingListService(_db, TestCurrentUserContext.Default, NullLogger<ShoppingListService>.Instance);
     }
 
     [Fact]
@@ -68,7 +68,7 @@ public sealed class ShoppingListServiceTests
         var pantryItem = await _db.PantryItems.FirstOrDefaultAsync(p => p.Name.ToLower() == "vollmilch 3.8%");
         Assert.NotNull(pantryItem);
         Assert.Equal(2, pantryItem.Quantity);
-        Assert.Equal("Liter", pantryItem.Unit);
+        Assert.Equal("l", pantryItem.Unit);
     }
 
     [Fact]
@@ -98,9 +98,10 @@ public sealed class ShoppingListServiceTests
         // Act: Mark purchased
         await _shoppingListService.SetPurchasedStatusAsync(item.Id, isPurchased: true);
 
-        // Assert: Existing pantry item increased to 1500g
-        var pantryItem = await _db.PantryItems.FirstOrDefaultAsync(p => p.Name.ToLower() == "nudeln");
-        Assert.NotNull(pantryItem);
-        Assert.Equal(1500, pantryItem.Quantity);
+        // Assert: Existing pantry item + newly staged put-away item sum up to 1500g
+        decimal totalNudeln = await _db.PantryItems
+            .Where(p => p.Name.ToLower() == "nudeln")
+            .SumAsync(p => p.Quantity);
+        Assert.Equal(1500, totalNudeln);
     }
 }

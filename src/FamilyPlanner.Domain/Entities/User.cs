@@ -22,4 +22,20 @@ public sealed class User : BaseEntity
     public Guid? FamilyMemberId { get; set; }
 
     public FamilyMember? FamilyMember { get; set; }
+
+    public Guid? FamilyGroupId { get; set; }
+
+    public FamilyGroup? FamilyGroup { get; set; }
+
+    public string? GoogleSubjectId { get; set; }
+
+    public string? GoogleAccessToken { get; set; }
+
+    public string? GoogleRefreshToken { get; set; }
+
+    public DateTime? GoogleTokenExpiresAt { get; set; }
+
+    public string? AppRefreshToken { get; set; }
+
+    public DateTime? AppRefreshTokenExpiresAt { get; set; }
 }

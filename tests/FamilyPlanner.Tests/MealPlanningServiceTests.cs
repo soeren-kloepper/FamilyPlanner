@@ -15,9 +15,9 @@ public sealed class MealPlanningServiceTests
     public MealPlanningServiceTests()
     {
         _db = TestDbContextFactory.Create();
-        var pantryService = new PantryService(_db, NullLogger<PantryService>.Instance);
-        var recipeService = new RecipeService(_db, pantryService, NullLogger<RecipeService>.Instance);
-        _mealPlanningService = new MealPlanningService(_db, recipeService, NullLogger<MealPlanningService>.Instance);
+        var pantryService = new PantryService(_db, TestCurrentUserContext.Default, NullLogger<PantryService>.Instance);
+        var recipeService = new RecipeService(_db, TestCurrentUserContext.Default, pantryService, NullLogger<RecipeService>.Instance);
+        _mealPlanningService = new MealPlanningService(_db, TestCurrentUserContext.Default, recipeService, NullLogger<MealPlanningService>.Instance);
     }
 
     [Fact]
@@ -28,6 +28,7 @@ public sealed class MealPlanningServiceTests
             new Recipe
             {
                 Id = Guid.NewGuid(),
+                FamilyGroupId = TestCurrentUserContext.DefaultGroupId,
                 Title = "Kartoffelsuppe",
                 Category = RecipeCategory.Soup,
                 LastCookedDate = DateTime.UtcNow.AddDays(-60), // Long ago -> High weight (60)
@@ -36,6 +37,7 @@ public sealed class MealPlanningServiceTests
             new Recipe
             {
                 Id = Guid.NewGuid(),
+                FamilyGroupId = TestCurrentUserContext.DefaultGroupId,
                 Title = "Lasagne",
                 Category = RecipeCategory.MainDish,
                 LastCookedDate = DateTime.UtcNow.AddDays(-2), // Cooked 2 days ago -> Low weight (2)
@@ -44,6 +46,7 @@ public sealed class MealPlanningServiceTests
             new Recipe
             {
                 Id = Guid.NewGuid(),
+                FamilyGroupId = TestCurrentUserContext.DefaultGroupId,
                 Title = "Gemüse-Curry",
                 Category = RecipeCategory.MainDish,
                 LastCookedDate = null, // Never cooked -> Highest weight (100)
@@ -52,6 +55,7 @@ public sealed class MealPlanningServiceTests
             new Recipe
             {
                 Id = Guid.NewGuid(),
+                FamilyGroupId = TestCurrentUserContext.DefaultGroupId,
                 Title = "Pfannkuchen",
                 Category = RecipeCategory.Dessert,
                 LastCookedDate = DateTime.UtcNow.AddDays(-30), // 30 days ago
@@ -89,6 +93,7 @@ public sealed class MealPlanningServiceTests
         var recipeNever = new Recipe
         {
             Id = Guid.NewGuid(),
+            FamilyGroupId = TestCurrentUserContext.DefaultGroupId,
             Title = "NieGekocht",
             Category = RecipeCategory.MainDish,
             LastCookedDate = null,
@@ -98,6 +103,7 @@ public sealed class MealPlanningServiceTests
         var recipeRecent = new Recipe
         {
             Id = Guid.NewGuid(),
+            FamilyGroupId = TestCurrentUserContext.DefaultGroupId,
             Title = "GesternGekocht",
             Category = RecipeCategory.MainDish,
             LastCookedDate = DateTime.UtcNow.AddDays(-1),

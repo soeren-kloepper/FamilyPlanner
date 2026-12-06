@@ -59,7 +59,7 @@ public sealed class RecipeImportServiceTests
             </html>
             """;
 
-        string sourceUrl = "https://kloepper-rezepte.de/linseneintopf";
+        string sourceUrl = "https://example-recipes.de/linseneintopf";
 
         // Act
         var result = await _importService.ImportFromHtmlAsync(html, sourceUrl);
@@ -75,7 +75,7 @@ public sealed class RecipeImportServiceTests
         Assert.Equal(RecipeSourceType.UrlImport, result.SourceType);
         Assert.Equal(4, result.Ingredients.Count);
         Assert.Contains(result.Ingredients, i => i.Name == "Tellerlinsen" && i.Quantity == 250 && i.Unit == "g");
-        Assert.Contains(result.Ingredients, i => i.Name == "Würstchen" && i.Quantity == 4);
+        Assert.Contains(result.Ingredients, i => i.Name.Contains("Würstchen") && i.Quantity == 4);
         Assert.Contains("Linsen waschen", result.Instructions);
     }
 

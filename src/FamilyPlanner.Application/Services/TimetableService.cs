@@ -9,21 +9,25 @@ namespace FamilyPlanner.Application.Services;
 public sealed class TimetableService : ITimetableService
 {
     private readonly IAppDbContext _db;
+    private readonly ICurrentUserContext _currentUser;
     private readonly ILogger<TimetableService> _logger;
 
     public TimetableService(
         IAppDbContext db,
+        ICurrentUserContext currentUser,
         ILogger<TimetableService> logger)
     {
         _db = db;
+        _currentUser = currentUser;
         _logger = logger;
     }
 
     public async Task<List<TimetableEntryDto>> GetByMemberAsync(Guid familyMemberId, CancellationToken cancellationToken = default)
     {
+        Guid groupId = _currentUser.GetRequiredFamilyGroupId();
         var entries = await _db.TimetableEntries
             .Include(t => t.FamilyMember)
-            .Where(t => t.FamilyMemberId == familyMemberId)
+            .Where(t => t.FamilyGroupId == groupId && t.FamilyMemberId == familyMemberId)
             .OrderBy(t => t.DayOfWeek)
             .ThenBy(t => t.PeriodNumber)
             .AsNoTracking()
@@ -40,8 +44,10 @@ public sealed class TimetableService : ITimetableService
 
     public async Task<List<TimetableEntryDto>> GetAllAsync(CancellationToken cancellationToken = default)
     {
+        Guid groupId = _currentUser.GetRequiredFamilyGroupId();
         var entries = await _db.TimetableEntries
             .Include(t => t.FamilyMember)
+            .Where(t => t.FamilyGroupId == groupId)
             .OrderBy(t => t.FamilyMemberId)
             .ThenBy(t => t.DayOfWeek)
             .ThenBy(t => t.PeriodNumber)
@@ -59,10 +65,11 @@ public sealed class TimetableService : ITimetableService
 
     public async Task<TimetableEntryDto?> GetByIdAsync(Guid id, CancellationToken cancellationToken = default)
     {
+        Guid groupId = _currentUser.GetRequiredFamilyGroupId();
         var entry = await _db.TimetableEntries
             .Include(t => t.FamilyMember)
             .AsNoTracking()
-            .FirstOrDefaultAsync(t => t.Id == id, cancellationToken);
+            .FirstOrDefaultAsync(t => t.Id == id && t.FamilyGroupId == groupId, cancellationToken);
 
         if (entry is null)
         {
@@ -74,10 +81,12 @@ public sealed class TimetableService : ITimetableService
 
     public async Task<TimetableEntryDto> CreateAsync(CreateTimetableEntryDto dto, CancellationToken cancellationToken = default)
     {
+        Guid groupId = _currentUser.GetRequiredFamilyGroupId();
         _logger.LogInformation("Neuer Stundenplaneintrag '{Subject}' (Stunde {Period}) wird angelegt.", dto.Subject, dto.PeriodNumber);
 
         TimetableEntry entry = new()
         {
+            FamilyGroupId = groupId,
             FamilyMemberId = dto.FamilyMemberId,
             DayOfWeek = dto.DayOfWeek,
             PeriodNumber = dto.PeriodNumber,
@@ -98,9 +107,10 @@ public sealed class TimetableService : ITimetableService
 
     public async Task<TimetableEntryDto?> UpdateAsync(Guid id, UpdateTimetableEntryDto dto, CancellationToken cancellationToken = default)
     {
+        Guid groupId = _currentUser.GetRequiredFamilyGroupId();
         var entry = await _db.TimetableEntries
             .Include(t => t.FamilyMember)
-            .FirstOrDefaultAsync(t => t.Id == id, cancellationToken);
+            .FirstOrDefaultAsync(t => t.Id == id && t.FamilyGroupId == groupId, cancellationToken);
 
         if (entry is null)
         {
@@ -125,7 +135,8 @@ public sealed class TimetableService : ITimetableService
 
     public async Task<bool> DeleteAsync(Guid id, CancellationToken cancellationToken = default)
     {
-        var entry = await _db.TimetableEntries.FirstOrDefaultAsync(t => t.Id == id, cancellationToken);
+        Guid groupId = _currentUser.GetRequiredFamilyGroupId();
+        var entry = await _db.TimetableEntries.FirstOrDefaultAsync(t => t.Id == id && t.FamilyGroupId == groupId, cancellationToken);
         if (entry is null)
         {
             return false;

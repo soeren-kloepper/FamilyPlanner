@@ -11,15 +11,18 @@ public sealed class CalendarService : ICalendarService
 {
     private readonly IAppDbContext _db;
     private readonly IGoogleCalendarClient _googleCalendarClient;
+    private readonly ICurrentUserContext _currentUser;
     private readonly ILogger<CalendarService> _logger;
 
     public CalendarService(
         IAppDbContext db,
         IGoogleCalendarClient googleCalendarClient,
+        ICurrentUserContext currentUser,
         ILogger<CalendarService> logger)
     {
         _db = db;
         _googleCalendarClient = googleCalendarClient;
+        _currentUser = currentUser;
         _logger = logger;
     }
 
@@ -29,9 +32,13 @@ public sealed class CalendarService : ICalendarService
         Guid? familyMemberId = null,
         CancellationToken cancellationToken = default)
     {
+        Guid groupId = _currentUser.GetRequiredFamilyGroupId();
+
         IQueryable<CalendarEvent> query = _db.CalendarEvents
             .Include(e => e.FamilyMember)
-            .AsNoTracking();
+            .Include(e => e.LinkedCalendar)
+            .AsNoTracking()
+            .Where(e => e.FamilyGroupId == groupId);
 
         if (from.HasValue)
         {
@@ -52,88 +59,78 @@ public sealed class CalendarService : ICalendarService
             .OrderBy(e => e.StartTime)
             .ToListAsync(cancellationToken);
 
-        List<CalendarEventDto> result = [];
-        foreach (var ev in events)
-        {
-            result.Add(MapToDto(ev));
-        }
-
-        return result;
+        return events.Select(MapToDto).ToList();
     }
 
     public async Task<CalendarEventDto?> GetByIdAsync(Guid id, CancellationToken cancellationToken = default)
     {
+        Guid groupId = _currentUser.GetRequiredFamilyGroupId();
+
         var ev = await _db.CalendarEvents
             .Include(e => e.FamilyMember)
+            .Include(e => e.LinkedCalendar)
             .AsNoTracking()
-            .FirstOrDefaultAsync(e => e.Id == id, cancellationToken);
+            .FirstOrDefaultAsync(e => e.Id == id && e.FamilyGroupId == groupId, cancellationToken);
 
-        if (ev is null)
-        {
-            return null;
-        }
-
-        return MapToDto(ev);
+        return ev is null ? null : MapToDto(ev);
     }
 
     public async Task<CalendarEventDto> CreateAsync(CreateCalendarEventDto dto, CancellationToken cancellationToken = default)
     {
-        _logger.LogInformation("Neuer Kalendertermin '{Title}' wird angelegt.", dto.Title);
+        Guid groupId = _currentUser.GetRequiredFamilyGroupId();
+
+        LinkedCalendar? targetCalendar = await ResolveTargetCalendarAsync(groupId, dto.LinkedCalendarId, dto.FamilyMemberId, cancellationToken);
 
         CalendarEvent ev = new()
         {
+            FamilyGroupId = groupId,
+            LinkedCalendarId = targetCalendar?.Id,
             Title = dto.Title.Trim(),
             Description = dto.Description.Trim(),
             Location = dto.Location.Trim(),
             StartTime = dto.StartTime,
             EndTime = dto.EndTime,
             IsAllDay = dto.IsAllDay,
-            FamilyMemberId = dto.FamilyMemberId,
-            SyncStatus = GoogleSyncStatus.Pending
+            FamilyMemberId = dto.FamilyMemberId ?? targetCalendar?.FamilyMemberId,
+            SyncStatus = GoogleSyncStatus.LocalOnly
         };
 
-        _db.CalendarEvents.Add(ev);
-        await _db.SaveChangesAsync(cancellationToken);
-
-        // Falls dem Termin ein Familienmitglied mit Google-Kalender zugewiesen ist, direkt zu Google pushen
-        if (ev.FamilyMemberId.HasValue)
+        // 2-Wege-Sync: Wenn ein beschreibbarer Google-Kalender verknüpft ist, direkt zu Google übertragen
+        if (targetCalendar is not null && !targetCalendar.IsReadOnly)
         {
-            var member = await _db.FamilyMembers.AsNoTracking()
-                .FirstOrDefaultAsync(m => m.Id == ev.FamilyMemberId.Value, cancellationToken);
-
-            if (member is not null && !string.IsNullOrWhiteSpace(member.GoogleCalendarId))
+            string? token = await GetValidAccessTokenAsync(targetCalendar.OwnerUserId, cancellationToken);
+            if (!string.IsNullOrWhiteSpace(token))
             {
-                try
+                string? googleEventId = await _googleCalendarClient.PushEventAsync(targetCalendar.GoogleCalendarId, ev, token, cancellationToken);
+                if (!string.IsNullOrWhiteSpace(googleEventId))
                 {
-                    string? googleId = await _googleCalendarClient.PushEventAsync(member.GoogleCalendarId, ev, cancellationToken);
-                    if (!string.IsNullOrWhiteSpace(googleId))
-                    {
-                        ev.GoogleEventId = googleId;
-                        ev.SyncStatus = GoogleSyncStatus.Synced;
-                        ev.LastSyncedAt = DateTime.UtcNow;
-                        await _db.SaveChangesAsync(cancellationToken);
-                    }
+                    ev.GoogleEventId = googleEventId;
+                    ev.SyncStatus = GoogleSyncStatus.Synced;
+                    ev.LastSyncedAt = DateTime.UtcNow;
                 }
-                catch (Exception ex)
+                else
                 {
-                    _logger.LogError(ex, "Fehler beim Synchronisieren des Termins '{Title}' mit Google Kalender.", ev.Title);
+                    ev.SyncStatus = GoogleSyncStatus.Pending;
                 }
             }
         }
 
-        // Neu laden für Navigation Properties
-        return await GetByIdAsync(ev.Id, cancellationToken) ?? MapToDto(ev);
+        _db.CalendarEvents.Add(ev);
+        await _db.SaveChangesAsync(cancellationToken);
+
+        return (await GetByIdAsync(ev.Id, cancellationToken))!;
     }
 
     public async Task<CalendarEventDto?> UpdateAsync(Guid id, UpdateCalendarEventDto dto, CancellationToken cancellationToken = default)
     {
+        Guid groupId = _currentUser.GetRequiredFamilyGroupId();
+
         var ev = await _db.CalendarEvents
-            .Include(e => e.FamilyMember)
-            .FirstOrDefaultAsync(e => e.Id == id, cancellationToken);
+            .Include(e => e.LinkedCalendar)
+            .FirstOrDefaultAsync(e => e.Id == id && e.FamilyGroupId == groupId, cancellationToken);
 
         if (ev is null)
         {
-            _logger.LogWarning("Termin mit ID {Id} wurde nicht gefunden.", id);
             return null;
         }
 
@@ -144,144 +141,353 @@ public sealed class CalendarService : ICalendarService
         ev.EndTime = dto.EndTime;
         ev.IsAllDay = dto.IsAllDay;
         ev.FamilyMemberId = dto.FamilyMemberId;
-        ev.UpdatedAt = DateTime.UtcNow;
-        ev.SyncStatus = GoogleSyncStatus.Pending;
-
-        await _db.SaveChangesAsync(cancellationToken);
-
-        // Google Kalender aktualisieren
-        if (ev.FamilyMemberId.HasValue && !string.IsNullOrWhiteSpace(ev.GoogleEventId))
+        if (dto.LinkedCalendarId.HasValue)
         {
-            var member = await _db.FamilyMembers.AsNoTracking()
-                .FirstOrDefaultAsync(m => m.Id == ev.FamilyMemberId.Value, cancellationToken);
+            ev.LinkedCalendarId = dto.LinkedCalendarId;
+        }
 
-            if (member is not null && !string.IsNullOrWhiteSpace(member.GoogleCalendarId))
+        ev.UpdatedAt = DateTime.UtcNow;
+
+        LinkedCalendar? targetCalendar = ev.LinkedCalendar;
+        if (targetCalendar is null && ev.LinkedCalendarId.HasValue)
+        {
+            targetCalendar = await _db.LinkedCalendars
+                .FirstOrDefaultAsync(c => c.Id == ev.LinkedCalendarId.Value && c.FamilyGroupId == groupId, cancellationToken);
+        }
+
+        if (targetCalendar is not null && !targetCalendar.IsReadOnly)
+        {
+            string? token = await GetValidAccessTokenAsync(targetCalendar.OwnerUserId, cancellationToken);
+            if (!string.IsNullOrWhiteSpace(token))
             {
-                try
+                string? googleId = await _googleCalendarClient.PushEventAsync(targetCalendar.GoogleCalendarId, ev, token, cancellationToken);
+                if (!string.IsNullOrWhiteSpace(googleId))
                 {
-                    await _googleCalendarClient.PushEventAsync(member.GoogleCalendarId, ev, cancellationToken);
+                    ev.GoogleEventId = googleId;
                     ev.SyncStatus = GoogleSyncStatus.Synced;
                     ev.LastSyncedAt = DateTime.UtcNow;
-                    await _db.SaveChangesAsync(cancellationToken);
-                }
-                catch (Exception ex)
-                {
-                    _logger.LogError(ex, "Fehler beim Aktualisieren des Termins {Id} in Google Kalender.", id);
                 }
             }
         }
 
-        return await GetByIdAsync(ev.Id, cancellationToken);
+        await _db.SaveChangesAsync(cancellationToken);
+        return await GetByIdAsync(id, cancellationToken);
     }
 
     public async Task<bool> DeleteAsync(Guid id, CancellationToken cancellationToken = default)
     {
+        Guid groupId = _currentUser.GetRequiredFamilyGroupId();
+
         var ev = await _db.CalendarEvents
-            .Include(e => e.FamilyMember)
-            .FirstOrDefaultAsync(e => e.Id == id, cancellationToken);
+            .Include(e => e.LinkedCalendar)
+            .FirstOrDefaultAsync(e => e.Id == id && e.FamilyGroupId == groupId, cancellationToken);
 
         if (ev is null)
         {
             return false;
         }
 
-        if (ev.FamilyMemberId.HasValue && !string.IsNullOrWhiteSpace(ev.GoogleEventId))
+        if (!string.IsNullOrWhiteSpace(ev.GoogleEventId) && ev.LinkedCalendar is not null && !ev.LinkedCalendar.IsReadOnly)
         {
-            var member = await _db.FamilyMembers.AsNoTracking()
-                .FirstOrDefaultAsync(m => m.Id == ev.FamilyMemberId.Value, cancellationToken);
-
-            if (member is not null && !string.IsNullOrWhiteSpace(member.GoogleCalendarId))
+            string? token = await GetValidAccessTokenAsync(ev.LinkedCalendar.OwnerUserId, cancellationToken);
+            if (!string.IsNullOrWhiteSpace(token))
             {
-                try
-                {
-                    await _googleCalendarClient.DeleteEventAsync(member.GoogleCalendarId, ev.GoogleEventId, cancellationToken);
-                }
-                catch (Exception ex)
-                {
-                    _logger.LogWarning(ex, "Termin konnte in Google Kalender nicht gelöscht werden.");
-                }
+                await _googleCalendarClient.DeleteEventAsync(ev.LinkedCalendar.GoogleCalendarId, ev.GoogleEventId, token, cancellationToken);
             }
         }
 
         _db.CalendarEvents.Remove(ev);
         await _db.SaveChangesAsync(cancellationToken);
-
-        _logger.LogInformation("Termin mit ID {Id} wurde gelöscht.", id);
         return true;
     }
 
-    public async Task<int> SyncWithGoogleCalendarAsync(Guid? familyMemberId = null, CancellationToken cancellationToken = default)
+    public async Task<int> SyncWithGoogleCalendarAsync(
+        Guid? familyMemberId = null,
+        DateTime? from = null,
+        DateTime? to = null,
+        CancellationToken cancellationToken = default)
     {
-        _logger.LogInformation("Google Kalender Synchronisation wird gestartet (Mitgliedsfilter: {MemberId}).", familyMemberId);
+        Guid groupId = _currentUser.GetRequiredFamilyGroupId();
+        int totalSynced = 0;
 
-        IQueryable<FamilyMember> memberQuery = _db.FamilyMembers
-            .Where(m => m.IsActive && !string.IsNullOrWhiteSpace(m.GoogleCalendarId));
+        DateTime syncFrom = (from ?? DateTime.UtcNow.AddDays(-30)).ToUniversalTime();
+        DateTime syncTo = (to ?? DateTime.UtcNow.AddDays(90)).ToUniversalTime();
+
+        // 1. Alle aktivierten verknüpften Google Kalender der Familiengruppe laden
+        IQueryable<LinkedCalendar> calQuery = _db.LinkedCalendars
+            .Where(c => c.FamilyGroupId == groupId && c.IsEnabled);
 
         if (familyMemberId.HasValue)
         {
-            memberQuery = memberQuery.Where(m => m.Id == familyMemberId.Value);
+            calQuery = calQuery.Where(c => c.FamilyMemberId == familyMemberId.Value || c.IsShared);
         }
 
-        var members = await memberQuery.ToListAsync(cancellationToken);
-        int syncedCount = 0;
+        List<LinkedCalendar> calendars = await calQuery.ToListAsync(cancellationToken);
 
-        DateTime now = DateTime.UtcNow;
-        DateTime from = now.AddDays(-30);
-        DateTime to = now.AddDays(90);
-
-        foreach (var member in members)
+        foreach (LinkedCalendar calendar in calendars)
         {
-            if (string.IsNullOrWhiteSpace(member.GoogleCalendarId))
+            string? accessToken = await GetValidAccessTokenAsync(calendar.OwnerUserId, cancellationToken);
+            if (string.IsNullOrWhiteSpace(accessToken))
             {
+                _logger.LogWarning("Kein gültiges Google-Token für Kalender '{CalendarName}' (Owner: {OwnerId}).", calendar.Name, calendar.OwnerUserId);
                 continue;
             }
 
-            try
+            // 1a. Ausstehende lokale Events in Google hochladen (2-Wege-Sync)
+            if (!calendar.IsReadOnly)
             {
-                var remoteEvents = await _googleCalendarClient.FetchEventsAsync(
-                    member.GoogleCalendarId,
-                    from,
-                    to,
-                    cancellationToken);
+                List<CalendarEvent> pendingLocalEvents = await _db.CalendarEvents
+                    .Where(e => e.FamilyGroupId == groupId &&
+                                e.LinkedCalendarId == calendar.Id &&
+                                (e.SyncStatus == GoogleSyncStatus.Pending || (e.SyncStatus == GoogleSyncStatus.LocalOnly && e.GoogleEventId == null)))
+                    .ToListAsync(cancellationToken);
 
-                foreach (var remote in remoteEvents)
+                foreach (CalendarEvent localEv in pendingLocalEvents)
                 {
-                    var existing = await _db.CalendarEvents
-                        .FirstOrDefaultAsync(e => e.GoogleEventId == remote.GoogleEventId, cancellationToken);
-
-                    if (existing is null)
+                    string? pushedId = await _googleCalendarClient.PushEventAsync(calendar.GoogleCalendarId, localEv, accessToken, cancellationToken);
+                    if (!string.IsNullOrWhiteSpace(pushedId))
                     {
-                        remote.FamilyMemberId = member.Id;
-                        remote.SyncStatus = GoogleSyncStatus.Synced;
-                        remote.LastSyncedAt = DateTime.UtcNow;
-                        _db.CalendarEvents.Add(remote);
-                        syncedCount++;
-                    }
-                    else
-                    {
-                        existing.Title = remote.Title;
-                        existing.Description = remote.Description;
-                        existing.Location = remote.Location;
-                        existing.StartTime = remote.StartTime;
-                        existing.EndTime = remote.EndTime;
-                        existing.IsAllDay = remote.IsAllDay;
-                        existing.SyncStatus = GoogleSyncStatus.Synced;
-                        existing.LastSyncedAt = DateTime.UtcNow;
-                        existing.UpdatedAt = DateTime.UtcNow;
-                        syncedCount++;
+                        localEv.GoogleEventId = pushedId;
+                        localEv.SyncStatus = GoogleSyncStatus.Synced;
+                        localEv.LastSyncedAt = DateTime.UtcNow;
+                        totalSynced++;
                     }
                 }
-
-                await _db.SaveChangesAsync(cancellationToken);
             }
-            catch (Exception ex)
+
+            // 1b. Termine aus Google abrufen & lokal anlegen oder aktualisieren
+            List<CalendarEvent> remoteEvents = await _googleCalendarClient.FetchEventsAsync(
+                calendar.GoogleCalendarId, syncFrom, syncTo, accessToken, cancellationToken);
+
+            foreach (CalendarEvent remote in remoteEvents)
             {
-                _logger.LogError(ex, "Fehler bei der Synchronisation mit Google Kalender für {MemberName}.", member.Name);
+                CalendarEvent? existing = await _db.CalendarEvents.FirstOrDefaultAsync(
+                    e => e.FamilyGroupId == groupId &&
+                         e.LinkedCalendarId == calendar.Id &&
+                         e.GoogleEventId == remote.GoogleEventId,
+                    cancellationToken);
+
+                if (existing is null)
+                {
+                    remote.FamilyGroupId = groupId;
+                    remote.LinkedCalendarId = calendar.Id;
+                    remote.FamilyMemberId = calendar.FamilyMemberId;
+                    remote.SyncStatus = GoogleSyncStatus.Synced;
+                    remote.LastSyncedAt = DateTime.UtcNow;
+                    _db.CalendarEvents.Add(remote);
+                    totalSynced++;
+                }
+                else
+                {
+                    existing.Title = remote.Title;
+                    existing.Description = remote.Description;
+                    existing.Location = remote.Location;
+                    existing.StartTime = remote.StartTime;
+                    existing.EndTime = remote.EndTime;
+                    existing.IsAllDay = remote.IsAllDay;
+                    existing.ColorHex = remote.ColorHex;
+                    existing.SyncStatus = GoogleSyncStatus.Synced;
+                    existing.LastSyncedAt = DateTime.UtcNow;
+                    totalSynced++;
+                }
             }
         }
 
-        _logger.LogInformation("Google Kalender Synchronisation abgeschlossen. {Count} Termine synchronisiert.", syncedCount);
-        return syncedCount;
+        await _db.SaveChangesAsync(cancellationToken);
+        return totalSynced;
+    }
+
+    public async Task<List<LinkedCalendarDto>> GetLinkedCalendarsAsync(CancellationToken cancellationToken = default)
+    {
+        Guid groupId = _currentUser.GetRequiredFamilyGroupId();
+
+        return await _db.LinkedCalendars
+            .AsNoTracking()
+            .Include(c => c.FamilyMember)
+            .Where(c => c.FamilyGroupId == groupId)
+            .OrderBy(c => c.IsShared)
+            .ThenBy(c => c.Name)
+            .Select(c => new LinkedCalendarDto(
+                c.Id,
+                c.GoogleCalendarId,
+                c.Name,
+                c.ColorHex,
+                c.IsShared,
+                c.IsReadOnly,
+                c.IsEnabled,
+                c.FamilyMemberId,
+                c.FamilyMember != null ? c.FamilyMember.Name : null,
+                c.OwnerUserId))
+            .ToListAsync(cancellationToken);
+    }
+
+    public async Task<List<GoogleCalendarListItemDto>> GetAvailableGoogleCalendarsAsync(CancellationToken cancellationToken = default)
+    {
+        Guid groupId = _currentUser.GetRequiredFamilyGroupId();
+        Guid userId = _currentUser.UserId ?? throw new UnauthorizedAccessException("Nicht angemeldet.");
+
+        string? token = await GetValidAccessTokenAsync(userId, cancellationToken);
+        if (string.IsNullOrWhiteSpace(token))
+        {
+            return [];
+        }
+
+        List<GoogleCalendarListItemDto> googleCalendars = await _googleCalendarClient.ListUserCalendarsAsync(token, cancellationToken);
+        HashSet<string> linkedIds = (await _db.LinkedCalendars
+            .AsNoTracking()
+            .Where(c => c.FamilyGroupId == groupId)
+            .Select(c => c.GoogleCalendarId)
+            .ToListAsync(cancellationToken))
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+        return googleCalendars
+            .Select(c => c with { IsAlreadyLinked = linkedIds.Contains(c.GoogleCalendarId) || (c.IsPrimary && linkedIds.Contains("primary")) })
+            .ToList();
+    }
+
+    public async Task<LinkedCalendarDto> LinkGoogleCalendarAsync(LinkGoogleCalendarDto dto, CancellationToken cancellationToken = default)
+    {
+        Guid groupId = _currentUser.GetRequiredFamilyGroupId();
+        Guid userId = _currentUser.UserId ?? throw new UnauthorizedAccessException("Nicht angemeldet.");
+
+        LinkedCalendar? existing = await _db.LinkedCalendars
+            .Include(c => c.FamilyMember)
+            .FirstOrDefaultAsync(c => c.FamilyGroupId == groupId && c.GoogleCalendarId == dto.GoogleCalendarId, cancellationToken);
+
+        if (existing is not null)
+        {
+            existing.Name = dto.Name.Trim();
+            existing.ColorHex = dto.ColorHex;
+            existing.IsShared = dto.IsShared;
+            existing.IsReadOnly = dto.IsReadOnly;
+            existing.FamilyMemberId = dto.FamilyMemberId;
+            existing.IsEnabled = true;
+            await _db.SaveChangesAsync(cancellationToken);
+        }
+        else
+        {
+            existing = new LinkedCalendar
+            {
+                FamilyGroupId = groupId,
+                OwnerUserId = userId,
+                FamilyMemberId = dto.FamilyMemberId,
+                GoogleCalendarId = dto.GoogleCalendarId,
+                Name = dto.Name.Trim(),
+                ColorHex = string.IsNullOrWhiteSpace(dto.ColorHex) ? "#4CAF50" : dto.ColorHex,
+                IsShared = dto.IsShared,
+                IsReadOnly = dto.IsReadOnly,
+                IsEnabled = true
+            };
+
+            _db.LinkedCalendars.Add(existing);
+            await _db.SaveChangesAsync(cancellationToken);
+        }
+
+        string? memberName = existing.FamilyMemberId.HasValue
+            ? await _db.FamilyMembers.Where(m => m.Id == existing.FamilyMemberId.Value).Select(m => m.Name).FirstOrDefaultAsync(cancellationToken)
+            : null;
+
+        return new LinkedCalendarDto(
+            existing.Id,
+            existing.GoogleCalendarId,
+            existing.Name,
+            existing.ColorHex,
+            existing.IsShared,
+            existing.IsReadOnly,
+            existing.IsEnabled,
+            existing.FamilyMemberId,
+            memberName,
+            existing.OwnerUserId);
+    }
+
+    public async Task<bool> ToggleLinkedCalendarAsync(Guid linkedCalendarId, bool isEnabled, CancellationToken cancellationToken = default)
+    {
+        Guid groupId = _currentUser.GetRequiredFamilyGroupId();
+        LinkedCalendar? calendar = await _db.LinkedCalendars
+            .FirstOrDefaultAsync(c => c.Id == linkedCalendarId && c.FamilyGroupId == groupId, cancellationToken);
+
+        if (calendar is null)
+        {
+            return false;
+        }
+
+        calendar.IsEnabled = isEnabled;
+        await _db.SaveChangesAsync(cancellationToken);
+        return true;
+    }
+
+    public async Task<bool> UnlinkGoogleCalendarAsync(Guid linkedCalendarId, CancellationToken cancellationToken = default)
+    {
+        Guid groupId = _currentUser.GetRequiredFamilyGroupId();
+        LinkedCalendar? calendar = await _db.LinkedCalendars
+            .FirstOrDefaultAsync(c => c.Id == linkedCalendarId && c.FamilyGroupId == groupId, cancellationToken);
+
+        if (calendar is null)
+        {
+            return false;
+        }
+
+        List<CalendarEvent> linkedEvents = await _db.CalendarEvents
+            .Where(e => e.FamilyGroupId == groupId && e.LinkedCalendarId == linkedCalendarId)
+            .ToListAsync(cancellationToken);
+
+        _db.CalendarEvents.RemoveRange(linkedEvents);
+        _db.LinkedCalendars.Remove(calendar);
+        await _db.SaveChangesAsync(cancellationToken);
+        return true;
+    }
+
+    private async Task<LinkedCalendar?> ResolveTargetCalendarAsync(
+        Guid groupId,
+        Guid? explicitCalendarId,
+        Guid? familyMemberId,
+        CancellationToken cancellationToken)
+    {
+        if (explicitCalendarId.HasValue)
+        {
+            return await _db.LinkedCalendars
+                .FirstOrDefaultAsync(c => c.Id == explicitCalendarId.Value && c.FamilyGroupId == groupId, cancellationToken);
+        }
+
+        if (familyMemberId.HasValue)
+        {
+            return await _db.LinkedCalendars
+                .FirstOrDefaultAsync(c => c.FamilyGroupId == groupId && c.FamilyMemberId == familyMemberId.Value && !c.IsReadOnly && c.IsEnabled, cancellationToken);
+        }
+
+        return null;
+    }
+
+    private async Task<string?> GetValidAccessTokenAsync(Guid userId, CancellationToken cancellationToken)
+    {
+        User? user = await _db.Users.FirstOrDefaultAsync(u => u.Id == userId, cancellationToken);
+        if (user is null)
+        {
+            return null;
+        }
+
+        if (!string.IsNullOrWhiteSpace(user.GoogleAccessToken) &&
+            user.GoogleTokenExpiresAt.HasValue &&
+            user.GoogleTokenExpiresAt.Value > DateTime.UtcNow.AddMinutes(2))
+        {
+            return user.GoogleAccessToken;
+        }
+
+        if (string.IsNullOrWhiteSpace(user.GoogleRefreshToken))
+        {
+            return user.GoogleAccessToken;
+        }
+
+        (string? newAccessToken, DateTime? newExpiresAt) = await _googleCalendarClient.RefreshAccessTokenAsync(user.GoogleRefreshToken, cancellationToken);
+        if (string.IsNullOrWhiteSpace(newAccessToken))
+        {
+            return null;
+        }
+
+        user.GoogleAccessToken = newAccessToken;
+        user.GoogleTokenExpiresAt = newExpiresAt;
+        await _db.SaveChangesAsync(cancellationToken);
+        return newAccessToken;
     }
 
     private static CalendarEventDto MapToDto(CalendarEvent ev)
@@ -296,10 +502,13 @@ public sealed class CalendarService : ICalendarService
             ev.IsAllDay,
             ev.FamilyMemberId,
             ev.FamilyMember?.Name,
-            ev.FamilyMember?.ColorHex,
+            ev.FamilyMember?.ColorHex ?? ev.LinkedCalendar?.ColorHex,
             ev.GoogleEventId,
             ev.SyncStatus,
-            ev.LastSyncedAt
-        );
+            ev.LastSyncedAt,
+            ev.LinkedCalendarId,
+            ev.LinkedCalendar?.Name,
+            ev.LinkedCalendar?.ColorHex,
+            ev.ColorHex);
     }
 }

@@ -7,6 +7,8 @@ namespace FamilyPlanner.Domain.Entities;
 /// </summary>
 public sealed class MealPlan : BaseEntity
 {
+    public Guid FamilyGroupId { get; set; }
+
     public int Year { get; set; } = DateTime.UtcNow.Year;
 
     public int CalendarWeek { get; set; }
@@ -18,4 +20,6 @@ public sealed class MealPlan : BaseEntity
     public string Notes { get; set; } = string.Empty;
 
     public List<MealPlanItem> Items { get; set; } = [];
+
+    public List<MealPlanDayAbsence> DayAbsences { get; set; } = [];
 }

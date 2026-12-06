@@ -1,0 +1,699 @@
+@page "/rezepte/{Id:guid}"
+@using System.Text.RegularExpressions
+@using FamilyPlanner.Shared.Helpers
+@inject IRecipeService _recipeService
+@inject IRecipeListService _recipeListService
+@inject IPantryService _pantryService
+@inject IFamilyMemberService _familyMemberService
+@inject NavigationManager _navigationManager
+@inject ISnackbar _snackbar
+
+<PageTitle>@(_recipe?.Title ?? "Rezept") - FamilyPlanner</PageTitle>
+
+<div class="d-flex justify-space-between align-center mb-4 flex-wrap gap-2">
+    <MudButton Variant="Variant.Text" Color="Color.Default" StartIcon="@Icons.Material.Filled.ArrowBack"
+               OnClick="@(() => _navigationManager.NavigateTo("rezepte"))">
+        Zurück zu den Rezepten
+    </MudButton>
+
+    @if (_recipe is not null)
+    {
+        <MudMenu Icon="@Icons.Material.Filled.MoreVert"
+                 AnchorOrigin="Origin.BottomRight"
+                 TransformOrigin="Origin.TopRight"
+                 Dense="true"
+                 AriaLabel="Rezept-Aktionen">
+            <MudMenuItem Icon="@Icons.Material.Filled.Edit"
+                         OnClick="@(() => _editDialogVisible = true)">
+                Bearbeiten
+            </MudMenuItem>
+            <MudMenuItem Icon="@Icons.Material.Filled.Delete"
+                         IconColor="Color.Error"
+                         OnClick="@(() => _deleteConfirmVisible = true)">
+                <MudText Color="Color.Error">Löschen</MudText>
+            </MudMenuItem>
+        </MudMenu>
+    }
+</div>
+
+@if (_isLoading)
+{
+    <div class="d-flex justify-center pa-12">
+        <MudProgressCircular Color="Color.Success" Indeterminate="true" />
+    </div>
+}
+else if (_recipe is null)
+{
+    <MudPaper Elevation="0" Class="pa-12 text-center" Style="border: 1px solid var(--mud-palette-lines-default); border-radius: 16px;">
+        <MudIcon Icon="@Icons.Material.Filled.RestaurantMenu" Size="Size.Large" Color="Color.Secondary" Class="mb-3" />
+        <MudText Typo="Typo.h6">Rezept nicht gefunden</MudText>
+        <MudButton Variant="Variant.Filled" Color="Color.Success" Class="mt-4" Href="rezepte">
+            Zur Rezeptübersicht
+        </MudButton>
+    </MudPaper>
+}
+else
+{
+    <!-- Hero-Karte im Cookidoo-Stil: Bild links, Infos & Aktion rechts -->
+    <MudPaper Elevation="0" Class="mb-5" Style="border: 1px solid var(--mud-palette-lines-default); border-radius: 16px; overflow: hidden;">
+        <MudGrid Spacing="0">
+            <MudItem xs="12" md="5">
+                @if (!string.IsNullOrWhiteSpace(_recipe.ImageUrl))
+                {
+                    <div style="height: 100%; min-height: 260px; max-height: 360px; overflow: hidden;">
+                        <img src="@_recipe.ImageUrl" alt="@_recipe.Title"
+                             style="width: 100%; height: 100%; object-fit: cover; display: block;" />
+                    </div>
+                }
+                else
+                {
+                    <div class="d-flex align-center justify-center" style="height: 100%; min-height: 260px; background: rgba(76, 175, 80, 0.06);">
+                        <MudIcon Icon="@Icons.Material.Filled.RestaurantMenu" Style="font-size: 64px; opacity: 0.35;" Color="Color.Success" />
+                    </div>
+                }
+            </MudItem>
+
+            <MudItem xs="12" md="7" Class="pa-5 pa-md-6 d-flex flex-column justify-space-between">
+                <div>
+                    @if (_recipe.IsThermomix || _recipe.Lists is { Count: > 0 })
+                    {
+                        <div class="d-flex gap-1 flex-wrap mb-3">
+                            @if (_recipe.IsThermomix)
+                            {
+                                <MudChip T="string" Color="Color.Success" Variant="Variant.Filled" Size="Size.Small"
+                                         Icon="@Icons.Material.Filled.Blender">
+                                    Thermomix®
+                                </MudChip>
+                            }
+                            @if (_recipe.Lists is { Count: > 0 })
+                            {
+                                @foreach (var tag in _recipe.Lists)
+                                {
+                                    <MudChip T="string" Size="Size.Small" Variant="Variant.Filled"
+                                             Style="@($"background-color: {tag.ColorHex}; color: white;")">
+                                        @tag.Name
+                                    </MudChip>
+                                }
+                            }
+                        </div>
+                    }
+
+                    <MudText Typo="Typo.h4" Style="font-weight: 700; line-height: 1.25;" Class="mb-2">@_recipe.Title</MudText>
+
+                    @if (!string.IsNullOrWhiteSpace(_recipe.Description))
+                    {
+                        <MudText Typo="Typo.body2" Color="Color.Secondary" Class="mb-4">@_recipe.Description</MudText>
+                    }
+
+                    <div class="d-flex flex-column gap-2 my-4" style="font-size: 14px; color: var(--mud-palette-text-secondary);">
+                        <div class="d-flex align-center gap-2">
+                            <MudIcon Icon="@KnifeIcon" Size="Size.Small" Color="Color.Default" />
+                            <span>Vorbereitung: <strong>@FormatDuration(_recipe.PreparationTimeMinutes)</strong></span>
+                        </div>
+                        <div class="d-flex align-center gap-2">
+                            <MudIcon Icon="@Icons.Material.Filled.Schedule" Size="Size.Small" Color="Color.Default" />
+                            <span>Kochzeit / Gesamt: <strong>@FormatDuration(_recipe.CookingTimeMinutes)</strong></span>
+                        </div>
+                        <div class="d-flex align-center gap-2">
+                            <MudIcon Icon="@Icons.Material.Filled.Group" Size="Size.Small" Color="Color.Default" />
+                            <span><strong>@_recipe.Servings Portionen</strong> (@_recipe.TimesCooked&times; gekocht)</span>
+                        </div>
+                        <div class="d-flex align-center gap-2">
+                            <MudIcon Icon="@Icons.Material.Filled.Star" Size="Size.Small" Color="Color.Warning" />
+                            @if (_recipe.RatingCount > 0)
+                            {
+                                <span><strong>@_recipe.AverageRating.ToString("0.0") / 5</strong> (@_recipe.RatingCount @(_recipe.RatingCount == 1 ? "Bewertung" : "Bewertungen"))</span>
+                            }
+                            else
+                            {
+                                <span>Noch keine Bewertung</span>
+                            }
+                        </div>
+                    </div>
+                </div>
+
+                <div class="d-flex flex-column gap-3 mt-2">
+                    <div>
+                        <MudButton Variant="Variant.Filled" Color="Color.Success" Size="Size.Large"
+                                   StartIcon="@Icons.Material.Filled.SoupKitchen"
+                                   OnClick="@CookRecipeAsync">
+                            Jetzt kochen
+                        </MudButton>
+                    </div>
+
+                    @if (!string.IsNullOrWhiteSpace(_recipe.SourceUrl))
+                    {
+                        <div class="pt-3 d-flex align-center gap-2" style="border-top: 1px solid var(--mud-palette-lines-default);">
+                            <MudIcon Icon="@Icons.Material.Filled.Link" Size="Size.Small" Color="Color.Success" />
+                            <MudText Typo="Typo.caption">Quelle:</MudText>
+                            <a href="@_recipe.SourceUrl" target="_blank" style="color: #81c784; text-decoration: underline; font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">
+                                @_recipe.SourceUrl
+                            </a>
+                        </div>
+                    }
+                </div>
+            </MudItem>
+        </MudGrid>
+    </MudPaper>
+
+    <!-- Zutaten links, Zubereitung rechts -->
+    <MudGrid Spacing="4">
+        <MudItem xs="12" md="5">
+            <!-- Portionsgröße -->
+            <MudPaper Elevation="0" Class="pa-4 mb-4" Style="border: 1px solid var(--mud-palette-lines-default); border-radius: 16px;">
+                <div class="d-flex justify-space-between align-center">
+                    <div>
+                        <MudText Typo="Typo.subtitle1" Style="font-weight: 700;">Portionsgröße</MudText>
+                        <MudText Typo="Typo.caption" Color="Color.Secondary">Zutatenmengen automatisch anpassen</MudText>
+                    </div>
+                    <div class="d-flex align-center gap-2">
+                        <MudIconButton Icon="@Icons.Material.Filled.Remove" Size="Size.Small" Variant="Variant.Outlined"
+                                       Disabled="@(_displayServings <= 1)" OnClick="@(() => _displayServings--)" />
+                        <span style="font-weight: 700; min-width: 72px; text-align: center;">@_displayServings Port.</span>
+                        <MudIconButton Icon="@Icons.Material.Filled.Add" Size="Size.Small" Variant="Variant.Outlined"
+                                       OnClick="@(() => _displayServings++)" />
+                    </div>
+                </div>
+            </MudPaper>
+
+            <!-- Familien-Bewertungen (0-5 Sterne) -->
+            @if (_familyMembers.Count > 0)
+            {
+                <MudPaper Elevation="0" Class="pa-4 mb-4" Style="border: 1px solid var(--mud-palette-lines-default); border-radius: 16px;">
+                    <div class="d-flex justify-space-between align-center mb-3">
+                        <div>
+                            <MudText Typo="Typo.subtitle1" Style="font-weight: 700;">Familien-Bewertungen</MudText>
+                            <MudText Typo="Typo.caption" Color="Color.Secondary">
+                                @(_recipe.RatingCount > 0 ? $"Durchschnitt: {_recipe.AverageRating:0.0} ★" : "0 bis 5 Sterne je Familienmitglied")
+                            </MudText>
+                        </div>
+                    </div>
+
+                    <div class="d-flex flex-column gap-2">
+                        @foreach (var member in _familyMembers.Where(m => m.IsActive))
+                        {
+                            var existingRating = _recipe.Ratings?.FirstOrDefault(r => r.FamilyMemberId == member.Id);
+                            int currentStars = existingRating?.Stars ?? 0;
+                            bool hasRating = existingRating is not null;
+
+                            <div class="d-flex justify-space-between align-center flex-wrap gap-2 py-1">
+                                <div class="d-flex align-center gap-2">
+                                    <span style="@($"width: 10px; height: 10px; border-radius: 50%; background-color: {member.ColorHex}; display: inline-block;")"></span>
+                                    <MudText Typo="Typo.body2" Style="font-weight: 500;">@member.Name</MudText>
+                                </div>
+                                <div class="d-flex align-center gap-1">
+                                    <MudIconButton Icon="@Icons.Material.Filled.ExposureZero"
+                                                   Size="Size.Small"
+                                                   Color="@(hasRating && currentStars == 0 ? Color.Error : Color.Default)"
+                                                   title="0 Sterne vergeben"
+                                                   OnClick="@(() => SetMemberRatingAsync(member.Id, 0))" />
+                                    <MudRating SelectedValue="@currentStars"
+                                               MaxValue="5"
+                                               Size="Size.Small"
+                                               Color="Color.Warning"
+                                               SelectedValueChanged="@((int stars) => SetMemberRatingAsync(member.Id, stars))" />
+                                </div>
+                            </div>
+                        }
+                    </div>
+                </MudPaper>
+            }
+
+            <!-- Zutaten -->
+            <MudPaper Elevation="0" Class="pa-4" Style="border: 1px solid var(--mud-palette-lines-default); border-radius: 16px;">
+                <MudText Typo="Typo.h6" Style="font-weight: 700;" Class="mb-3">Zutaten</MudText>
+
+                @{
+                    decimal ratio = _recipe.Servings > 0 ? (decimal)_displayServings / _recipe.Servings : 1m;
+                }
+
+                @foreach (var group in _recipe.Ingredients.GroupBy(i => i.GroupName ?? string.Empty))
+                {
+                    if (!string.IsNullOrWhiteSpace(group.Key))
+                    {
+                        <MudText Typo="Typo.subtitle2" Color="Color.Success" Style="font-weight: 700; margin-top: 14px; margin-bottom: 6px;">
+                            @group.Key
+                        </MudText>
+                    }
+                    <div class="d-flex flex-column">
+                        @foreach (var ing in group)
+                        {
+                            @RenderIngredientRow(ing, ratio)
+                        }
+                    </div>
+                }
+
+                @if (_recipe.LinkedRecipes is { Count: > 0 })
+                {
+                    @foreach (var linked in _recipe.LinkedRecipes)
+                    {
+                        decimal linkedRatio = linked.Servings > 0 ? (decimal)_displayServings / linked.Servings : 1m;
+                        <div class="mt-4 pt-3" style="border-top: 1px dashed var(--mud-palette-lines-default);">
+                            <div class="d-flex align-center justify-space-between mb-1">
+                                <MudLink Href="@($"rezepte/{linked.Id}")" Color="Color.Success" Typo="Typo.subtitle2" Style="font-weight: 700;">
+                                    <MudIcon Icon="@Icons.Material.Filled.Link" Size="Size.Small" Class="mr-1" />@linked.Title
+                                </MudLink>
+                            </div>
+                            <div class="d-flex flex-column">
+                                @foreach (var ing in linked.Ingredients)
+                                {
+                                    @RenderIngredientRow(ing, linkedRatio)
+                                }
+                            </div>
+                        </div>
+                    }
+                }
+
+                <MudButton Variant="Variant.Outlined" Color="Color.Success" Class="mt-4 width-100"
+                           StartIcon="@Icons.Material.Filled.AddShoppingCart"
+                           OnClick="@AddIngredientsToShoppingListAsync">
+                    Fehlende Zutaten auf Einkaufsliste
+                </MudButton>
+            </MudPaper>
+        </MudItem>
+
+        <MudItem xs="12" md="7">
+            <MudPaper Elevation="0" Class="pa-5" Style="border: 1px solid var(--mud-palette-lines-default); border-radius: 16px;">
+                <MudText Typo="Typo.h6" Style="font-weight: 700;" Class="mb-4">Zubereitung</MudText>
+
+                @if (_recipe.Steps is { Count: > 0 })
+                {
+                    <div class="d-flex flex-column gap-5">
+                        @foreach (var group in _recipe.Steps.GroupBy(s => s.GroupName ?? string.Empty))
+                        {
+                            <div>
+                                @if (!string.IsNullOrWhiteSpace(group.Key))
+                                {
+                                    <MudText Typo="Typo.subtitle1" Color="Color.Success" Style="font-weight: 700;" Class="mb-3">
+                                        @group.Key
+                                    </MudText>
+                                }
+                                <div class="d-flex flex-column gap-3">
+                                    @foreach (var step in group.OrderBy(s => s.StepNumber))
+                                    {
+                                        <MudPaper Elevation="0" Class="pa-4" Style="background-color: var(--mud-palette-background); border-radius: 12px;">
+                                            <div class="d-flex align-start gap-3">
+                                                <span style="min-width: 28px; height: 28px; border-radius: 50%; background-color: rgba(76, 175, 80, 0.18); color: #81c784; font-size: 13px; font-weight: 700; display: inline-flex; align-items: center; justify-content: center; margin-top: 2px;">
+                                                    @step.StepNumber
+                                                </span>
+                                                <div class="flex-grow-1">
+                                                    <MudText Typo="Typo.body1" Style="line-height: 1.6;">@CleanDisplayText(step.Instruction)</MudText>
+                                                    @if (!string.IsNullOrWhiteSpace(step.ThermomixSettings))
+                                                    {
+                                                        <MudChip T="string" Size="Size.Small" Color="Color.Success" Variant="Variant.Outlined"
+                                                                 Icon="@Icons.Material.Filled.Blender" Class="mt-2">
+                                                            @CleanDisplayText(step.ThermomixSettings)
+                                                        </MudChip>
+                                                    }
+                                                </div>
+                                            </div>
+                                        </MudPaper>
+                                    }
+                                </div>
+                            </div>
+                        }
+                    </div>
+                }
+                else if (!string.IsNullOrWhiteSpace(_recipe.Instructions))
+                {
+                    <MudPaper Elevation="0" Class="pa-4" Style="background-color: var(--mud-palette-background); border-radius: 12px; white-space: pre-line;">
+                        <MudText Typo="Typo.body1">@_recipe.Instructions</MudText>
+                    </MudPaper>
+                }
+
+                @if (_recipe.LinkedRecipes is { Count: > 0 })
+                {
+                    <div class="d-flex flex-column gap-5 mt-5">
+                        @foreach (var linked in _recipe.LinkedRecipes)
+                        {
+                            <div class="pt-4" style="border-top: 1px dashed var(--mud-palette-lines-default);">
+                                <div class="d-flex align-center justify-space-between mb-3">
+                                    <MudLink Href="@($"rezepte/{linked.Id}")" Color="Color.Success" Typo="Typo.subtitle1" Style="font-weight: 700;">
+                                        <MudIcon Icon="@Icons.Material.Filled.Link" Size="Size.Small" Class="mr-1" />Teilrezept: @linked.Title
+                                    </MudLink>
+                                </div>
+                                <div class="d-flex flex-column gap-3">
+                                    @foreach (var step in linked.Steps.OrderBy(s => s.StepNumber))
+                                    {
+                                        <MudPaper Elevation="0" Class="pa-4" Style="background-color: var(--mud-palette-background); border-radius: 12px;">
+                                            <div class="d-flex align-start gap-3">
+                                                <span style="min-width: 28px; height: 28px; border-radius: 50%; background-color: rgba(76, 175, 80, 0.18); color: #81c784; font-size: 13px; font-weight: 700; display: inline-flex; align-items: center; justify-content: center; margin-top: 2px;">
+                                                    @step.StepNumber
+                                                </span>
+                                                <div class="flex-grow-1">
+                                                    <MudText Typo="Typo.body1" Style="line-height: 1.6;">@CleanDisplayText(step.Instruction)</MudText>
+                                                    @if (!string.IsNullOrWhiteSpace(step.ThermomixSettings))
+                                                    {
+                                                        <MudChip T="string" Size="Size.Small" Color="Color.Success" Variant="Variant.Outlined"
+                                                                 Icon="@Icons.Material.Filled.Blender" Class="mt-2">
+                                                            @CleanDisplayText(step.ThermomixSettings)
+                                                        </MudChip>
+                                                    }
+                                                </div>
+                                            </div>
+                                        </MudPaper>
+                                    }
+                                </div>
+                            </div>
+                        }
+                    </div>
+                }
+            </MudPaper>
+
+            <!-- Tipps & Meine Notizen -->
+            <MudPaper Elevation="0" Class="pa-5 mt-4" Style="border: 1px solid var(--mud-palette-lines-default); border-radius: 16px;">
+                <MudText Typo="Typo.h6" Style="font-weight: 700;" Class="mb-3">Tipps</MudText>
+
+                @{
+                    List<string> tipLines = (_recipe.Tips ?? string.Empty)
+                        .Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                        .ToList();
+                }
+
+                @if (tipLines.Count > 0)
+                {
+                    <ul style="padding-left: 20px; margin: 0 0 20px 0; display: flex; flex-direction: column; gap: 10px;">
+                        @foreach (string tip in tipLines)
+                        {
+                            <li style="line-height: 1.55;">
+                                <MudText Typo="Typo.body1">@CleanDisplayText(tip)</MudText>
+                            </li>
+                        }
+                    </ul>
+                }
+                else
+                {
+                    <MudText Typo="Typo.body2" Color="Color.Secondary" Class="mb-4">
+                        Keine Tipps hinterlegt. Über „Bearbeiten“ können jederzeit Tipps ergänzt werden.
+                    </MudText>
+                }
+
+                <MudPaper Elevation="0" Class="pa-4" Style="background-color: var(--mud-palette-background); border-radius: 12px;">
+                    <div class="d-flex justify-space-between align-start gap-3 flex-wrap">
+                        <div class="flex-grow-1" style="min-width: 200px;">
+                            <MudText Typo="Typo.subtitle1" Style="font-weight: 700;" Class="mb-1">Meine Notizen</MudText>
+                            @if (_isEditingNotes)
+                            {
+                                <MudTextField @bind-Value="@_notesDraft"
+                                              Label="Tipps, Tricks oder Variationen"
+                                              Lines="3"
+                                              Variant="Variant.Outlined"
+                                              Class="mt-2" />
+                                <div class="d-flex gap-2 mt-3">
+                                    <MudButton Variant="Variant.Outlined" Size="Size.Small" OnClick="@CancelEditNotes">
+                                        Abbrechen
+                                    </MudButton>
+                                    <MudButton Variant="Variant.Filled" Color="Color.Success" Size="Size.Small"
+                                               Disabled="@_isSavingNotes"
+                                               OnClick="@SaveNotesAsync">
+                                        @(_isSavingNotes ? "Speichert..." : "Speichern")
+                                    </MudButton>
+                                </div>
+                            }
+                            else if (!string.IsNullOrWhiteSpace(_recipe.PersonalNotes))
+                            {
+                                <MudText Typo="Typo.body1" Style="white-space: pre-line; line-height: 1.55;">
+                                    @_recipe.PersonalNotes
+                                </MudText>
+                            }
+                            else
+                            {
+                                <MudText Typo="Typo.body2" Color="Color.Secondary">
+                                    Diese Notiz ist für eure Familie sichtbar. Füge eigene Tipps, Tricks oder Variationen hinzu.
+                                </MudText>
+                            }
+                        </div>
+
+                        @if (!_isEditingNotes)
+                        {
+                            <MudButton Variant="Variant.Outlined" Color="Color.Success"
+                                       StartIcon="@Icons.Material.Filled.Edit"
+                                       OnClick="@StartEditNotes">
+                                @(string.IsNullOrWhiteSpace(_recipe.PersonalNotes) ? "Notiz hinzufügen" : "Notiz bearbeiten")
+                            </MudButton>
+                        }
+                    </div>
+                </MudPaper>
+            </MudPaper>
+        </MudItem>
+    </MudGrid>
+}
+
+<RecipeFormDialog @bind-Visible="@_editDialogVisible"
+                  RecipeToEdit="@_recipe"
+                  RecipeLists="@_recipeLists"
+                  OnSaved="@LoadDataAsync" />
+
+<MudDialog @bind-Visible="@_deleteConfirmVisible" Options="@(new DialogOptions { MaxWidth = MaxWidth.ExtraSmall, FullWidth = true })">
+    <TitleContent>
+        <MudText Typo="Typo.h6">Rezept löschen?</MudText>
+    </TitleContent>
+    <DialogContent>
+        <MudText Typo="Typo.body1">
+            Möchtest du das Rezept <strong>@_recipe?.Title</strong> wirklich unwiderruflich löschen?
+        </MudText>
+    </DialogContent>
+    <DialogActions>
+        <MudButton OnClick="@(() => _deleteConfirmVisible = false)">Abbrechen</MudButton>
+        <MudButton Variant="Variant.Filled" Color="Color.Error" StartIcon="@Icons.Material.Filled.Delete"
+                   OnClick="@DeleteRecipeAsync">
+            Löschen
+        </MudButton>
+    </DialogActions>
+</MudDialog>
+
+@code {
+    private const string KnifeIcon = """<path d="M20.62,2C23.97,7.61 12.47,20.15 12.47,20.15L9.6,17.28L4.91,22L2.77,19.86L20.62,2Z"/>""";
+
+    [Parameter]
+    public Guid Id { get; set; }
+
+    private RecipeDto? _recipe;
+    private List<RecipeListDto> _recipeLists = [];
+    private List<PantryItemDto> _pantryItems = [];
+    private List<FamilyMemberDto> _familyMembers = [];
+    private int _displayServings = 4;
+    private bool _isLoading = true;
+    private bool _editDialogVisible = false;
+    private bool _deleteConfirmVisible = false;
+    private bool _isEditingNotes = false;
+    private bool _isSavingNotes = false;
+    private string _notesDraft = string.Empty;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        await LoadDataAsync();
+    }
+
+    private async Task LoadDataAsync()
+    {
+        _isLoading = true;
+        try
+        {
+            var recipeTask = _recipeService.GetByIdAsync(Id);
+            var listsTask = _recipeListService.GetAllAsync();
+            var pantryTask = _pantryService.GetAllAsync();
+            var membersTask = _familyMemberService.GetAllAsync();
+            await Task.WhenAll(recipeTask, listsTask, pantryTask, membersTask);
+
+            _recipe = recipeTask.Result;
+            _recipeLists = listsTask.Result;
+            _pantryItems = pantryTask.Result;
+            _familyMembers = membersTask.Result;
+            if (_recipe is not null)
+            {
+                _displayServings = _recipe.Servings;
+            }
+        }
+        finally
+        {
+            _isLoading = false;
+        }
+    }
+
+    private async Task SetMemberRatingAsync(Guid familyMemberId, int stars)
+    {
+        if (_recipe is null)
+        {
+            return;
+        }
+
+        try
+        {
+            var updated = await _recipeService.SetRatingAsync(_recipe.Id, new SetRecipeRatingDto(familyMemberId, stars));
+            if (updated is not null)
+            {
+                _recipe = updated;
+            }
+        }
+        catch (Exception ex)
+        {
+            _snackbar.Add($"Fehler beim Bewerten: {ex.Message}", Severity.Error);
+        }
+    }
+
+    private async Task CookRecipeAsync()
+    {
+        if (_recipe is null)
+        {
+            return;
+        }
+
+        try
+        {
+            var result = await _recipeService.CookRecipeAsync(_recipe.Id, _displayServings);
+            foreach (var w in result.Warnings)
+            {
+                _snackbar.Add(w, Severity.Warning);
+            }
+
+            _snackbar.Add($"Guten Appetit! '{_recipe.Title}' gekocht und Zutaten aus der Vorratskammer abgebucht.", Severity.Success);
+            await LoadDataAsync();
+        }
+        catch (Exception ex)
+        {
+            _snackbar.Add($"Fehler beim Kochen: {ex.Message}", Severity.Error);
+        }
+    }
+
+    private async Task AddIngredientsToShoppingListAsync()
+    {
+        if (_recipe is null)
+        {
+            return;
+        }
+
+        int added = await _recipeService.AddMissingIngredientsToShoppingListAsync(_recipe.Id, _displayServings);
+        if (added > 0)
+        {
+            _snackbar.Add($"{added} fehlende Zutaten wurden auf die Einkaufsliste gesetzt!", Severity.Success);
+        }
+        else
+        {
+            _snackbar.Add("Alle Zutaten sind ausreichend im Vorrat vorhanden und wurden für dieses Gericht reserviert!", Severity.Info);
+        }
+    }
+
+    private async Task DeleteRecipeAsync()
+    {
+        if (_recipe is null)
+        {
+            return;
+        }
+
+        _deleteConfirmVisible = false;
+        await _recipeService.DeleteAsync(_recipe.Id);
+        _snackbar.Add("Rezept gelöscht.", Severity.Info);
+        _navigationManager.NavigateTo("rezepte");
+    }
+
+    private void StartEditNotes()
+    {
+        _notesDraft = _recipe?.PersonalNotes ?? string.Empty;
+        _isEditingNotes = true;
+    }
+
+    private void CancelEditNotes()
+    {
+        _isEditingNotes = false;
+        _notesDraft = string.Empty;
+    }
+
+    private async Task SaveNotesAsync()
+    {
+        if (_recipe is null)
+        {
+            return;
+        }
+
+        _isSavingNotes = true;
+        try
+        {
+            var updated = await _recipeService.UpdatePersonalNotesAsync(_recipe.Id, _notesDraft);
+            if (updated is not null)
+            {
+                _recipe = updated;
+            }
+
+            _isEditingNotes = false;
+            _snackbar.Add("Notiz gespeichert!", Severity.Success);
+        }
+        catch (Exception ex)
+        {
+            _snackbar.Add($"Fehler beim Speichern: {ex.Message}", Severity.Error);
+        }
+        finally
+        {
+            _isSavingNotes = false;
+        }
+    }
+
+    private RenderFragment RenderIngredientRow(RecipeIngredientDto ing, decimal ratio) => __builder =>
+    {
+        decimal needed = Math.Round(ing.Quantity * ratio, 2);
+        var stock = PantryStockMatcher.EvaluateIngredient(ing.Name, needed, ing.Unit, _pantryItems);
+
+        <div class="d-flex justify-space-between align-center gap-2 py-2"
+             style="border-bottom: 1px solid rgba(255, 255, 255, 0.06);">
+            <div class="d-flex align-center gap-2 flex-wrap">
+                <MudText Typo="Typo.body2">@CleanDisplayText(ing.Name)</MudText>
+                @if (stock.State == PantryMatchState.Sufficient)
+                {
+                    <MudTooltip Text="@($"Im Vorrat: {UnitConverter.FormatQuantityWithUnit(stock.AvailableQuantity, stock.Unit)} verfügbar")">
+                        <span class="d-inline-flex align-center gap-1" style="font-size: 11px; color: #81c784; background: rgba(76, 175, 80, 0.14); padding: 1px 7px; border-radius: 999px;">
+                            <MudIcon Icon="@Icons.Material.Filled.CheckCircle" Style="font-size: 13px;" />
+                            Vorrat
+                        </span>
+                    </MudTooltip>
+                }
+                else if (stock.State == PantryMatchState.Partial)
+                {
+                    <MudTooltip Text="@($"Teilweise im Vorrat: {UnitConverter.FormatQuantityWithUnit(stock.AvailableQuantity, stock.Unit)} verfügbar")">
+                        <span class="d-inline-flex align-center gap-1" style="font-size: 11px; color: #ffb74d; background: rgba(255, 152, 0, 0.14); padding: 1px 7px; border-radius: 999px;">
+                            <MudIcon Icon="@Icons.Material.Filled.Kitchen" Style="font-size: 13px;" />
+                            @UnitConverter.FormatQuantityWithUnit(stock.AvailableQuantity, stock.Unit)
+                        </span>
+                    </MudTooltip>
+                }
+            </div>
+            <MudText Typo="Typo.body2" Color="Color.Success" Style="white-space: nowrap; font-weight: 600;">
+                @UnitConverter.FormatQuantityWithUnit(needed, ing.Unit)
+            </MudText>
+        </div>
+    };
+
+    private static string GetCategoryName(RecipeCategory cat) => cat switch
+    {
+        RecipeCategory.MainDish => "Hauptgericht",
+        RecipeCategory.Soup => "Suppe / Eintopf",
+        RecipeCategory.Salad => "Salat",
+        RecipeCategory.Breakfast => "Frühstück",
+        RecipeCategory.Dessert => "Dessert",
+        RecipeCategory.Snack => "Snack",
+        _ => "Allgemein"
+    };
+
+    private static string FormatDuration(int minutes)
+    {
+        if (minutes < 60)
+        {
+            return $"{minutes} Min";
+        }
+
+        int hours = minutes / 60;
+        int rest = minutes % 60;
+        return rest == 0 ? $"{hours} Std." : $"{hours} Std. {rest} Min";
+    }
+
+    private static string CleanDisplayText(string? text)
+    {
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            return string.Empty;
+        }
+
+        string cleaned = Regex.Replace(text, @"/\s*[\uE000-\uF8FF]+\s*/", "/↺/");
+        cleaned = Regex.Replace(cleaned, @"[\uE000-\uF8FF]", string.Empty);
+        return Regex.Replace(cleaned, @"(°C|Varoma)\s*//\s*(Stufe)", "$1/↺/$2", RegexOptions.IgnoreCase);
+    }
+}

@@ -2,17 +2,18 @@
 
   <ItemGroup>
     <ProjectReference Include="..\FamilyPlanner.Domain\FamilyPlanner.Domain.csproj" />
+    <ProjectReference Include="..\FamilyPlanner.Shared\FamilyPlanner.Shared.csproj" />
     <ProjectReference Include="..\FamilyPlanner.Application\FamilyPlanner.Application.csproj" />
     <ProjectReference Include="..\FamilyPlanner.Infrastructure\FamilyPlanner.Infrastructure.csproj" />
+    <ProjectReference Include="..\FamilyPlanner.Client\FamilyPlanner.Client.csproj" />
   </ItemGroup>
 
   <ItemGroup>
-    <PackageReference Include="Blazored.LocalStorage" Version="4.5.0" />
-    <PackageReference Include="Microsoft.EntityFrameworkCore.Design" Version="10.0.0">
+    <PackageReference Include="Microsoft.AspNetCore.Components.WebAssembly.Server" Version="10.0.15" />
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Design" Version="10.0.15">
       <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
       <PrivateAssets>all</PrivateAssets>
     </PackageReference>
-    <PackageReference Include="MudBlazor" Version="9.14.0" />
   </ItemGroup>
 
   <PropertyGroup>
@@ -20,6 +21,7 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <BlazorDisableThrowNavigationException>true</BlazorDisableThrowNavigationException>
+    <UserSecretsId>4361f3eb-1b87-47e4-a930-8c90ccd8f4cf</UserSecretsId>
   </PropertyGroup>
 
 </Project>

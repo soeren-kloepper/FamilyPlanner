@@ -124,7 +124,8 @@ public sealed class GeminiRecipeExtractor : IRecipeExtractor
         const string systemPrompt =
             "Du bist ein präziser Assistent zur Extraktion von Kochrezepten aus Webseiten-Text. " +
             "Extrahiere Titel, Beschreibung, Kategorie, Portionen, Vorbereitungs- und Kochzeit in Minuten, " +
-            "alle Zutaten (mit numerischer Menge, Einheit und Name) sowie die Zubereitungsschritte. " +
+            "alle Zutaten (mit numerischer Menge, Einheit, Name und optionalem groupName wie 'Für den Teig' oder 'Für die Soße') " +
+            "sowie strukturierte Zubereitungsschritte (steps mit groupName, instruction und optionalen thermomixSettings wie '5 Sek. / Stufe 5' oder '10 Min. / 100°C / Linkslauf / Stufe 1'). " +
             "Antworte ausschließlich im vorgegebenen JSON-Schema auf Deutsch.";
 
         return new
@@ -179,9 +180,25 @@ public sealed class GeminiRecipeExtractor : IRecipeExtractor
                                     name = new { type = "STRING" },
                                     quantity = new { type = "NUMBER" },
                                     unit = new { type = "STRING" },
-                                    isOptional = new { type = "BOOLEAN" }
+                                    isOptional = new { type = "BOOLEAN" },
+                                    groupName = new { type = "STRING" }
                                 },
-                                required = new[] { "name", "quantity", "unit", "isOptional" }
+                                required = new[] { "name", "quantity", "unit", "isOptional", "groupName" }
+                            }
+                        },
+                        steps = new
+                        {
+                            type = "ARRAY",
+                            items = new
+                            {
+                                type = "OBJECT",
+                                properties = new
+                                {
+                                    groupName = new { type = "STRING" },
+                                    instruction = new { type = "STRING" },
+                                    thermomixSettings = new { type = "STRING", nullable = true }
+                                },
+                                required = new[] { "groupName", "instruction" }
                             }
                         }
                     },
@@ -194,7 +211,8 @@ public sealed class GeminiRecipeExtractor : IRecipeExtractor
                         "preparationTimeMinutes",
                         "cookingTimeMinutes",
                         "instructions",
-                        "ingredients"
+                        "ingredients",
+                        "steps"
                     }
                 }
             }
@@ -219,9 +237,21 @@ public sealed class GeminiRecipeExtractor : IRecipeExtractor
             return null;
         }
 
-        if (parts[0].TryGetProperty("text", out var textProp))
+        foreach (var part in parts.EnumerateArray())
         {
-            return textProp.GetString();
+            if (part.TryGetProperty("thought", out var thoughtProp) && thoughtProp.ValueKind == JsonValueKind.True)
+            {
+                continue;
+            }
+
+            if (part.TryGetProperty("text", out var textProp))
+            {
+                string? text = textProp.GetString();
+                if (!string.IsNullOrWhiteSpace(text))
+                {
+                    return text;
+                }
+            }
         }
 
         return null;
@@ -256,9 +286,34 @@ public sealed class GeminiRecipeExtractor : IRecipeExtractor
 
                 decimal quantity = ing.Quantity > 0 ? ing.Quantity : 1;
                 string unit = string.IsNullOrWhiteSpace(ing.Unit) ? "Stk" : ing.Unit.Trim();
-                ingredients.Add(new RecipeIngredientDto(Guid.NewGuid(), ing.Name.Trim(), quantity, unit, ing.IsOptional));
+                string groupName = ing.GroupName?.Trim() ?? string.Empty;
+                ingredients.Add(new RecipeIngredientDto(Guid.NewGuid(), ing.Name.Trim(), quantity, unit, ing.IsOptional, groupName));
             }
         }
+
+        List<RecipeStepDto> steps = [];
+        if (payload.Steps is not null)
+        {
+            int stepNumber = 1;
+            foreach (var step in payload.Steps)
+            {
+                if (string.IsNullOrWhiteSpace(step.Instruction))
+                {
+                    continue;
+                }
+
+                steps.Add(new RecipeStepDto(
+                    Guid.NewGuid(),
+                    stepNumber++,
+                    step.GroupName?.Trim() ?? string.Empty,
+                    step.Instruction.Trim(),
+                    string.IsNullOrWhiteSpace(step.ThermomixSettings) ? null : step.ThermomixSettings.Trim()));
+            }
+        }
+
+        string instructions = !string.IsNullOrWhiteSpace(payload.Instructions)
+            ? payload.Instructions.Trim()
+            : string.Join("\n\n", steps.Select(s => $"{s.StepNumber}. {s.Instruction}"));
 
         return new CreateRecipeDto(
             payload.Title.Trim(),
@@ -267,11 +322,12 @@ public sealed class GeminiRecipeExtractor : IRecipeExtractor
             servings,
             prepTime,
             cookTime,
-            payload.Instructions?.Trim() ?? string.Empty,
+            instructions,
             imageUrl,
             sourceUrl,
             !string.IsNullOrWhiteSpace(sourceUrl) ? RecipeSourceType.UrlImport : RecipeSourceType.HtmlImport,
-            ingredients
+            ingredients,
+            steps
         );
     }
 
@@ -294,6 +350,8 @@ public sealed class GeminiRecipeExtractor : IRecipeExtractor
         public string? ImageUrl { get; set; }
 
         public List<GeminiIngredientPayload>? Ingredients { get; set; }
+
+        public List<GeminiStepPayload>? Steps { get; set; }
     }
 
     private sealed class GeminiIngredientPayload
@@ -305,5 +363,16 @@ public sealed class GeminiRecipeExtractor : IRecipeExtractor
         public string? Unit { get; set; }
 
         public bool IsOptional { get; set; }
+
+        public string? GroupName { get; set; }
+    }
+
+    private sealed class GeminiStepPayload
+    {
+        public string? GroupName { get; set; }
+
+        public string Instruction { get; set; } = string.Empty;
+
+        public string? ThermomixSettings { get; set; }
     }
 }

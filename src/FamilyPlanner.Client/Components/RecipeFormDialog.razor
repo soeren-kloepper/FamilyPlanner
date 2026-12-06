@@ -1,0 +1,557 @@
+@using Microsoft.AspNetCore.Components.Forms
+@inject IRecipeService _recipeService
+@inject IUnitService _unitService
+@inject ISnackbar _snackbar
+
+<MudDialog Visible="@Visible" VisibleChanged="@VisibleChanged" Options="@_largeDialogOptions">
+    <TitleContent>
+        <MudText Typo="Typo.h6">@(RecipeToEdit is not null ? "Rezept bearbeiten" : "Neues Rezept anlegen")</MudText>
+    </TitleContent>
+    <DialogContent>
+        <div style="max-height: 70vh; overflow-y: auto; padding-right: 4px;">
+            <MudTextField @bind-Value="@_formTitle" Label="Rezepttitel" Required="true" Variant="Variant.Outlined" Class="mb-3" />
+            <MudTextField @bind-Value="@_formDescription" Label="Kurzbeschreibung" Variant="Variant.Outlined" Class="mb-3" />
+
+            <!-- Bild-Upload & URL -->
+            <MudPaper Elevation="0" Class="pa-3 mb-3" Style="border: 1px solid var(--mud-palette-lines-default); border-radius: 12px;">
+                <div class="d-flex align-center justify-space-between gap-3 flex-wrap">
+                    <div class="d-flex align-center gap-3">
+                        @if (!string.IsNullOrWhiteSpace(_formImageUrl))
+                        {
+                            <img src="@_formImageUrl" alt="Vorschau" style="width: 72px; height: 72px; object-fit: cover; border-radius: 10px;" />
+                        }
+                        else
+                        {
+                            <div style="width: 72px; height: 72px; border-radius: 10px; border: 1px dashed var(--mud-palette-lines-default); display: flex; align-items: center; justify-content: center;">
+                                <MudIcon Icon="@Icons.Material.Filled.Image" Color="Color.Secondary" />
+                            </div>
+                        }
+                        <div>
+                            <MudText Typo="Typo.subtitle2" Style="font-weight: 600;">Gericht-Bild</MudText>
+                            <div class="d-flex gap-2 align-center mt-1 flex-wrap">
+                                <label class="mud-button-root mud-button mud-button-outlined mud-button-outlined-success mud-button-outlined-size-small mud-ripple"
+                                       style="cursor: pointer; padding: 4px 12px; border-radius: 8px; display: inline-flex; align-items: center; gap: 6px;">
+                                    <MudIcon Icon="@Icons.Material.Filled.Upload" Size="Size.Small" />
+                                    <span>@(_isUploadingImage ? "Lade hoch..." : "Bild hochladen")</span>
+                                    <InputFile OnChange="@OnImageFileSelectedAsync" accept="image/*" style="display: none;" />
+                                </label>
+                                @if (!string.IsNullOrWhiteSpace(_formImageUrl))
+                                {
+                                    <MudButton Size="Size.Small" Variant="Variant.Text" Color="Color.Error"
+                                               OnClick="@(() => { _formImageUrl = null; })">
+                                        Entfernen
+                                    </MudButton>
+                                }
+                            </div>
+                        </div>
+                    </div>
+                    <MudTextField @bind-Value="@_formImageUrl" Label="Oder Bild-URL (wird lokal gespeichert)" Variant="Variant.Outlined" Margin="Margin.Dense"
+                                  Immediate="true" Style="flex: 1; min-width: 220px;" />
+                </div>
+            </MudPaper>
+
+            <div class="d-flex gap-3 mb-3 flex-wrap">
+                <MudNumericField @bind-Value="@_formServings" Label="Portionen" Min="1" Variant="Variant.Outlined" Style="flex: 1; min-width: 110px;" />
+                <MudNumericField @bind-Value="@_formPrepTime" Label="Zubereitung (Min)" Min="0" Variant="Variant.Outlined" Style="flex: 1; min-width: 140px;" />
+                <MudNumericField @bind-Value="@_formCookTime" Label="Kochzeit (Min)" Min="0" Variant="Variant.Outlined" Style="flex: 1; min-width: 130px;" />
+            </div>
+
+            <MudSwitch @bind-Value="@_formIsThermomix" Color="Color.Success" Label="Thermomix®-Gericht" Class="mb-3" />
+
+            @if (RecipeLists.Count > 0)
+            {
+                <MudSelect T="Guid" Label="Rezeptlisten / Tags" MultiSelection="true"
+                           SelectedValues="@_formSelectedListIds"
+                           SelectedValuesChanged="@((IReadOnlyCollection<Guid> vals) => { _formSelectedListIds = vals.ToHashSet(); })"
+                           ToStringFunc="@(id => RecipeLists.FirstOrDefault(l => l.Id == id)?.Name ?? string.Empty)"
+                           Variant="Variant.Outlined" Class="mb-3">
+                    @foreach (var list in RecipeLists)
+                    {
+                        <MudSelectItem T="Guid" Value="@list.Id">@list.Name</MudSelectItem>
+                    }
+                </MudSelect>
+                @if (_formSelectedListIds.Count > 0)
+                {
+                    <div class="d-flex flex-wrap gap-1 mb-3">
+                        @foreach (var list in RecipeLists.Where(l => _formSelectedListIds.Contains(l.Id)))
+                        {
+                            <MudChip T="string" Size="Size.Small" Variant="Variant.Filled"
+                                     Style="@($"background-color: {list.ColorHex}; color: white;")"
+                                     OnClose="@(() => _formSelectedListIds.Remove(list.Id))">
+                                @list.Name
+                            </MudChip>
+                        }
+                    </div>
+                }
+            }
+
+            @if (_availableRecipes.Count > 0)
+            {
+                <MudAutocomplete T="RecipeDto"
+                                 @ref="_linkedRecipeAutocomplete"
+                                 Label="Verknüpfte Teilrezepte suchen & hinzufügen (z. B. Beilagen, Soßen)"
+                                 SearchFunc="@SearchAvailableRecipesAsync"
+                                 ToStringFunc="@(r => r?.Title ?? string.Empty)"
+                                 ValueChanged="@OnLinkedRecipeSelectedAsync"
+                                 ResetValueOnEmptyText="true"
+                                 CoerceText="true"
+                                 Clearable="true"
+                                 MaxItems="25"
+                                 AdornmentIcon="@Icons.Material.Filled.Search"
+                                 Variant="Variant.Outlined"
+                                 Class="mb-2" />
+
+                @if (_formSelectedLinkedRecipeIds.Count > 0)
+                {
+                    <div class="d-flex flex-wrap gap-1 mb-3">
+                        @foreach (Guid linkedId in _formSelectedLinkedRecipeIds.ToList())
+                        {
+                            string linkedTitle = _availableRecipes.FirstOrDefault(r => r.Id == linkedId)?.Title
+                                ?? RecipeToEdit?.LinkedRecipes?.FirstOrDefault(l => l.Id == linkedId)?.Title
+                                ?? "Teilrezept";
+                            <MudChip T="string" Size="Size.Small" Color="Color.Success" Variant="Variant.Outlined"
+                                     Icon="@Icons.Material.Filled.Link"
+                                     OnClose="@(() => _formSelectedLinkedRecipeIds.Remove(linkedId))">
+                                @linkedTitle
+                            </MudChip>
+                        }
+                    </div>
+                }
+            }
+
+            <MudTextField @bind-Value="@_formSourceUrl" Label="Quelle / Original-URL (optional)" Variant="Variant.Outlined" Class="mb-4" />
+
+            <!-- Gruppierte Zutaten -->
+            <div class="d-flex justify-space-between align-center mb-2">
+                <MudText Typo="Typo.subtitle2" Style="font-weight: 700;">Zutaten (optional gruppiert, z. B. „Für den Teig“)</MudText>
+                <MudButton Size="Size.Small" Variant="Variant.Outlined" Color="Color.Success" StartIcon="@Icons.Material.Filled.Add"
+                           OnClick="@(() => _formIngredients.Add(new EditableIngredientModel()))">
+                    Zutat hinzufügen
+                </MudButton>
+            </div>
+            <div class="d-flex flex-column gap-2 mb-4">
+                @foreach (var ing in _formIngredients)
+                {
+                    <div @key="@ing" class="d-flex gap-2 align-center flex-wrap">
+                        <MudTextField @bind-Value="@ing.GroupName" Placeholder="Gruppe (optional)" Variant="Variant.Outlined"
+                                      Margin="Margin.Dense" Style="width: 145px;" />
+                        <GermanDecimalField @bind-Value="@ing.Quantity" Label="Menge" Min="0m" Variant="Variant.Outlined"
+                                            Margin="Margin.Dense" Style="width: 90px;" />
+                        <MudSelect T="string" @bind-Value="@ing.Unit" Label="Einheit" Variant="Variant.Outlined"
+                                   Margin="Margin.Dense" Style="width: 120px;">
+                            @foreach (string unit in GetUnitOptions(ing.Unit))
+                            {
+                                <MudSelectItem Value="@unit">@unit</MudSelectItem>
+                            }
+                        </MudSelect>
+                        <MudTextField @bind-Value="@ing.Name" Placeholder="Zutat" Variant="Variant.Outlined"
+                                      Margin="Margin.Dense" Style="flex: 1; min-width: 150px;" />
+                        <MudIconButton Icon="@Icons.Material.Filled.Delete" Size="Size.Small" Color="Color.Error"
+                                       OnClick="@(() => _formIngredients.Remove(ing))" />
+                    </div>
+                }
+            </div>
+
+            <!-- Gruppierte Rezeptschritte (Cookidoo / Thermomix) -->
+            <div class="d-flex justify-space-between align-center mb-2">
+                <MudText Typo="Typo.subtitle2" Style="font-weight: 700;">Zubereitungsschritte (wie bei Cookidoo / Thermomix)</MudText>
+                <MudButton Size="Size.Small" Variant="Variant.Outlined" Color="Color.Success" StartIcon="@Icons.Material.Filled.Add"
+                           OnClick="@(() => _formSteps.Add(new EditableStepModel()))">
+                    Schritt hinzufügen
+                </MudButton>
+            </div>
+            <div class="d-flex flex-column gap-2 mb-2">
+                @for (int idx = 0; idx < _formSteps.Count; idx++)
+                {
+                    int stepIndex = idx;
+                    var step = _formSteps[stepIndex];
+                    <MudPaper @key="@step" Elevation="0" Class="pa-2" Style="border: 1px solid var(--mud-palette-lines-default); border-radius: 10px;">
+                        <div class="d-flex gap-2 align-center mb-2 flex-wrap">
+                            <span style="font-weight: 700; color: #81c784;">Schritt @(stepIndex + 1)</span>
+                            <MudTextField @bind-Value="@step.GroupName" Placeholder="Gruppe (z. B. Für den Teig)" Variant="Variant.Outlined"
+                                          Margin="Margin.Dense" Style="flex: 1; min-width: 160px;" />
+                            <MudTextField @bind-Value="@step.ThermomixSettings" Placeholder="Thermomix (z. B. 5 Sek. / Stufe 5)" Variant="Variant.Outlined"
+                                          Margin="Margin.Dense" Style="flex: 1; min-width: 180px;" />
+                            <MudIconButton Icon="@Icons.Material.Filled.Delete" Size="Size.Small" Color="Color.Error"
+                                           OnClick="@(() => _formSteps.Remove(step))" />
+                        </div>
+                        <MudTextField @bind-Value="@step.Instruction" Placeholder="Anweisung für diesen Schritt..." Lines="2"
+                                      Variant="Variant.Outlined" Margin="Margin.Dense" />
+                    </MudPaper>
+                }
+            </div>
+
+            <!-- Tipps & Eigene Notizen -->
+            <MudDivider Class="my-4" />
+            <MudText Typo="Typo.subtitle1" Style="font-weight: 700;" Class="mb-2">Tipps &amp; Notizen</MudText>
+            <MudTextField @bind-Value="@_formTips" Label="Tipps (ein Tipp pro Zeile)"
+                          Lines="3" Variant="Variant.Outlined" Class="mb-3" />
+            <MudTextField @bind-Value="@_formPersonalNotes" Label="Meine Notizen (Variationen, Hinweise)"
+                          Lines="2" Variant="Variant.Outlined" />
+        </div>
+    </DialogContent>
+    <DialogActions>
+        <MudButton OnClick="@CloseAsync">Abbrechen</MudButton>
+        <MudButton Color="Color.Success" Variant="Variant.Filled" OnClick="@SaveAsync">
+            @(RecipeToEdit is not null ? "Änderungen speichern" : "Rezept speichern")
+        </MudButton>
+    </DialogActions>
+</MudDialog>
+
+@code {
+    [Parameter]
+    public bool Visible { get; set; }
+
+    [Parameter]
+    public EventCallback<bool> VisibleChanged { get; set; }
+
+    [Parameter]
+    public RecipeDto? RecipeToEdit { get; set; }
+
+    [Parameter]
+    public List<RecipeListDto> RecipeLists { get; set; } = [];
+
+    [Parameter]
+    public EventCallback OnSaved { get; set; }
+
+    private readonly DialogOptions _largeDialogOptions = new() { MaxWidth = MaxWidth.Medium, FullWidth = true };
+
+    private bool _wasVisible = false;
+    private string _formTitle = string.Empty;
+    private string _formDescription = string.Empty;
+    private RecipeCategory _formCategory = RecipeCategory.MainDish;
+    private int _formServings = 4;
+    private int _formPrepTime = 15;
+    private int _formCookTime = 30;
+    private string? _formImageUrl = null;
+    private string _formSourceUrl = string.Empty;
+    private string _formTips = string.Empty;
+    private string _formPersonalNotes = string.Empty;
+    private bool _formIsThermomix = false;
+    private bool _isUploadingImage = false;
+    private HashSet<Guid> _formSelectedListIds = [];
+    private HashSet<Guid> _formSelectedLinkedRecipeIds = [];
+    private List<RecipeDto> _availableRecipes = [];
+    private List<MeasurementUnitDto> _units = [];
+    private MudAutocomplete<RecipeDto>? _linkedRecipeAutocomplete;
+    private List<EditableIngredientModel> _formIngredients = [];
+    private List<EditableStepModel> _formSteps = [];
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (Visible && !_wasVisible)
+        {
+            InitializeForm();
+            await Task.WhenAll(LoadAvailableRecipesAsync(), LoadUnitsAsync());
+        }
+
+        _wasVisible = Visible;
+    }
+
+    private async Task LoadUnitsAsync()
+    {
+        try
+        {
+            _units = await _unitService.GetAllAsync();
+        }
+        catch
+        {
+            _units = [];
+        }
+    }
+
+    private List<string> GetUnitOptions(string? currentUnit)
+    {
+        List<string> options = _units.Select(u => u.Name).ToList();
+        if (options.Count == 0)
+        {
+            options = ["Stk", "g", "kg", "ml", "l", "EL", "TL", "Packung", "Dose"];
+        }
+
+        if (!string.IsNullOrWhiteSpace(currentUnit) &&
+            !options.Any(o => string.Equals(o, currentUnit.Trim(), StringComparison.OrdinalIgnoreCase)))
+        {
+            options.Add(currentUnit.Trim());
+        }
+
+        return options;
+    }
+
+    private async Task LoadAvailableRecipesAsync()
+    {
+        try
+        {
+            var all = await _recipeService.GetAllAsync();
+            _availableRecipes = all
+                .Where(r => RecipeToEdit is null || r.Id != RecipeToEdit.Id)
+                .OrderBy(r => r.Title)
+                .ToList();
+        }
+        catch
+        {
+            _availableRecipes = [];
+        }
+    }
+
+    private Task<IEnumerable<RecipeDto>> SearchAvailableRecipesAsync(string value, CancellationToken cancellationToken)
+    {
+        IEnumerable<RecipeDto> query = _availableRecipes
+            .Where(r => !_formSelectedLinkedRecipeIds.Contains(r.Id));
+
+        if (!string.IsNullOrWhiteSpace(value))
+        {
+            string term = value.Trim();
+            query = query.Where(r => r.Title.Contains(term, StringComparison.OrdinalIgnoreCase));
+        }
+
+        return Task.FromResult(query.Take(25));
+    }
+
+    private async Task OnLinkedRecipeSelectedAsync(RecipeDto? selected)
+    {
+        if (selected is null)
+        {
+            return;
+        }
+
+        _formSelectedLinkedRecipeIds.Add(selected.Id);
+        if (_linkedRecipeAutocomplete is not null)
+        {
+            await _linkedRecipeAutocomplete.ClearAsync();
+        }
+    }
+
+    private void InitializeForm()
+    {
+        if (RecipeToEdit is null)
+        {
+            _formTitle = string.Empty;
+            _formDescription = string.Empty;
+            _formCategory = RecipeCategory.MainDish;
+            _formServings = 4;
+            _formPrepTime = 15;
+            _formCookTime = 30;
+            _formImageUrl = null;
+            _formSourceUrl = string.Empty;
+            _formTips = string.Empty;
+            _formPersonalNotes = string.Empty;
+            _formIsThermomix = false;
+            _formSelectedListIds = [];
+            _formSelectedLinkedRecipeIds = [];
+            _formIngredients = [new EditableIngredientModel()];
+            _formSteps = [new EditableStepModel()];
+            return;
+        }
+
+        _formTitle = RecipeToEdit.Title;
+        _formDescription = RecipeToEdit.Description;
+        _formCategory = RecipeToEdit.Category;
+        _formServings = RecipeToEdit.Servings;
+        _formPrepTime = RecipeToEdit.PreparationTimeMinutes;
+        _formCookTime = RecipeToEdit.CookingTimeMinutes;
+        _formImageUrl = RecipeToEdit.ImageUrl;
+        _formSourceUrl = RecipeToEdit.SourceUrl ?? string.Empty;
+        _formTips = RecipeToEdit.Tips;
+        _formPersonalNotes = RecipeToEdit.PersonalNotes;
+        _formIsThermomix = RecipeToEdit.IsThermomix;
+        _formSelectedListIds = RecipeToEdit.Lists?.Select(l => l.Id).ToHashSet() ?? [];
+        _formSelectedLinkedRecipeIds = RecipeToEdit.LinkedRecipes?.Select(l => l.Id).ToHashSet() ?? [];
+
+        _formIngredients = RecipeToEdit.Ingredients
+            .Select(i => new EditableIngredientModel
+            {
+                Id = i.Id,
+                Name = i.Name,
+                Quantity = i.Quantity,
+                Unit = i.Unit,
+                IsOptional = i.IsOptional,
+                GroupName = i.GroupName
+            })
+            .ToList();
+
+        if (_formIngredients.Count == 0)
+        {
+            _formIngredients.Add(new EditableIngredientModel());
+        }
+
+        if (RecipeToEdit.Steps is { Count: > 0 })
+        {
+            _formSteps = RecipeToEdit.Steps
+                .OrderBy(s => s.StepNumber)
+                .Select(s => new EditableStepModel
+                {
+                    Id = s.Id,
+                    GroupName = s.GroupName,
+                    Instruction = s.Instruction,
+                    ThermomixSettings = s.ThermomixSettings ?? string.Empty
+                })
+                .ToList();
+        }
+        else if (!string.IsNullOrWhiteSpace(RecipeToEdit.Instructions))
+        {
+            _formSteps = RecipeToEdit.Instructions
+                .Split(new[] { "\r\n\r\n", "\n\n", "\r\n", "\n" }, StringSplitOptions.RemoveEmptyEntries)
+                .Select(line => new EditableStepModel { Instruction = line.Trim() })
+                .ToList();
+        }
+        else
+        {
+            _formSteps = [new EditableStepModel()];
+        }
+    }
+
+    private async Task OnImageFileSelectedAsync(InputFileChangeEventArgs e)
+    {
+        IBrowserFile? file = e.File;
+        if (file is null)
+        {
+            return;
+        }
+
+        _isUploadingImage = true;
+        try
+        {
+            await using var stream = file.OpenReadStream(maxAllowedSize: 10 * 1024 * 1024);
+            string? uploadedUrl = await _recipeService.UploadImageAsync(stream, file.Name, file.ContentType);
+            if (!string.IsNullOrWhiteSpace(uploadedUrl))
+            {
+                _formImageUrl = uploadedUrl;
+                _snackbar.Add("Bild erfolgreich hochgeladen!", Severity.Success);
+            }
+            else
+            {
+                _snackbar.Add("Bild-Upload fehlgeschlagen (max. 10 MB, JPG/PNG/WebP/GIF).", Severity.Warning);
+            }
+        }
+        catch (Exception ex)
+        {
+            _snackbar.Add($"Fehler beim Hochladen: {ex.Message}", Severity.Error);
+        }
+        finally
+        {
+            _isUploadingImage = false;
+        }
+    }
+
+    private async Task SaveAsync()
+    {
+        if (string.IsNullOrWhiteSpace(_formTitle))
+        {
+            _snackbar.Add("Bitte geben Sie einen Rezepttitel an.", Severity.Warning);
+            return;
+        }
+
+        List<RecipeIngredientDto> ingredients = _formIngredients
+            .Where(i => !string.IsNullOrWhiteSpace(i.Name))
+            .Select(i => new RecipeIngredientDto(
+                i.Id == Guid.Empty ? Guid.NewGuid() : i.Id,
+                i.Name.Trim(),
+                i.Quantity > 0 ? i.Quantity : 1m,
+                string.IsNullOrWhiteSpace(i.Unit) ? "Stk" : i.Unit.Trim(),
+                i.IsOptional,
+                i.GroupName.Trim()))
+            .ToList();
+
+        List<RecipeStepDto> steps = [];
+        int stepNumber = 1;
+        foreach (var s in _formSteps)
+        {
+            if (string.IsNullOrWhiteSpace(s.Instruction))
+            {
+                continue;
+            }
+
+            steps.Add(new RecipeStepDto(
+                s.Id == Guid.Empty ? Guid.NewGuid() : s.Id,
+                stepNumber++,
+                s.GroupName.Trim(),
+                s.Instruction.Trim(),
+                string.IsNullOrWhiteSpace(s.ThermomixSettings) ? null : s.ThermomixSettings.Trim()));
+        }
+
+        string instructionsText = string.Join("\n\n", steps.Select(s => $"{s.StepNumber}. {s.Instruction}"));
+        string? imageUrl = string.IsNullOrWhiteSpace(_formImageUrl) ? null : _formImageUrl.Trim();
+        string? sourceUrl = string.IsNullOrWhiteSpace(_formSourceUrl) ? null : _formSourceUrl.Trim();
+        List<Guid> listIds = _formSelectedListIds.ToList();
+        List<Guid> linkedRecipeIds = _formSelectedLinkedRecipeIds.ToList();
+
+        if (RecipeToEdit is not null)
+        {
+            UpdateRecipeDto updateDto = new(
+                _formTitle.Trim(),
+                _formDescription.Trim(),
+                _formCategory,
+                _formServings,
+                _formPrepTime,
+                _formCookTime,
+                instructionsText,
+                imageUrl,
+                sourceUrl,
+                ingredients,
+                steps,
+                listIds,
+                _formTips.Trim(),
+                _formPersonalNotes.Trim(),
+                _formIsThermomix,
+                linkedRecipeIds
+            );
+
+            await _recipeService.UpdateAsync(RecipeToEdit.Id, updateDto);
+            _snackbar.Add("Rezept aktualisiert!", Severity.Success);
+        }
+        else
+        {
+            CreateRecipeDto createDto = new(
+                _formTitle.Trim(),
+                _formDescription.Trim(),
+                _formCategory,
+                _formServings,
+                _formPrepTime,
+                _formCookTime,
+                instructionsText,
+                imageUrl,
+                sourceUrl,
+                RecipeSourceType.Manual,
+                ingredients,
+                steps,
+                listIds,
+                _formTips.Trim(),
+                _formPersonalNotes.Trim(),
+                _formIsThermomix,
+                linkedRecipeIds
+            );
+
+            await _recipeService.CreateAsync(createDto);
+            _snackbar.Add("Rezept erfolgreich angelegt!", Severity.Success);
+        }
+
+        await CloseAsync();
+        if (OnSaved.HasDelegate)
+        {
+            await OnSaved.InvokeAsync();
+        }
+    }
+
+    private async Task CloseAsync()
+    {
+        await VisibleChanged.InvokeAsync(false);
+    }
+
+    private sealed class EditableIngredientModel
+    {
+        public Guid Id { get; set; }
+        public string GroupName { get; set; } = string.Empty;
+        public decimal Quantity { get; set; } = 1m;
+        public string Unit { get; set; } = "g";
+        public string Name { get; set; } = string.Empty;
+        public bool IsOptional { get; set; }
+    }
+
+    private sealed class EditableStepModel
+    {
+        public Guid Id { get; set; }
+        public string GroupName { get; set; } = string.Empty;
+        public string Instruction { get; set; } = string.Empty;
+        public string ThermomixSettings { get; set; } = string.Empty;
+    }
+}

@@ -1,0 +1,1148 @@
+@page "/einkaufsliste"
+@using System.Globalization
+@using System.Text.RegularExpressions
+@using FamilyPlanner.Shared.Helpers
+@inject IShoppingListService _shoppingListService
+@inject IShoppingSettingsService _shoppingSettingsService
+@inject IPantryService _pantryService
+@inject IUnitService _unitService
+@inject IFamilyMemberService _familyMemberService
+@inject ISnackbar _snackbar
+
+<PageTitle>Einkaufsliste - FamilyPlanner</PageTitle>
+
+<div class="d-flex justify-space-between align-center mb-4 flex-wrap gap-2">
+    <div>
+        <MudText Typo="Typo.h5" Style="font-weight: 700;">Einkaufsliste</MudText>
+        <MudText Typo="Typo.body2" Color="Color.Secondary">
+            Abgehakte Artikel werden automatisch direkt in die Vorratskammer übernommen.
+        </MudText>
+    </div>
+    <div class="d-flex gap-2 flex-wrap">
+        <MudButton Variant="Variant.Outlined" Color="Color.Warning" StartIcon="@Icons.Material.Filled.LocalOffer"
+                   OnClick="@CheckOffersAsync"
+                   Disabled="@(_isCheckingOffers || !_items.Any(i => !i.IsPurchased))">
+            @(_isCheckingOffers ? "Suche Angebote..." : "Angebote checken")
+        </MudButton>
+        <MudButton Variant="Variant.Outlined" Color="Color.Default" StartIcon="@Icons.Material.Filled.Tune"
+                   OnClick="@OpenSettingsDialog">
+            Kategorien &amp; Supermärkte
+        </MudButton>
+        <MudButton Variant="Variant.Outlined" Color="Color.Error" StartIcon="@Icons.Material.Filled.ClearAll"
+                   OnClick="@ClearPurchasedItems" Disabled="@(!_items.Any(i => i.IsPurchased))">
+            Erledigte aufräumen
+        </MudButton>
+        <MudButton Variant="Variant.Filled" Color="Color.Success" StartIcon="@Icons.Material.Filled.Add"
+                   OnClick="@OpenAddDialog">
+            Artikel hinzufügen
+        </MudButton>
+    </div>
+</div>
+
+<!-- Schnell-Hinzufügen per Freitext + Vorratskammer-Auswahlliste -->
+<MudPaper Elevation="0" Class="pa-3 mb-4" Style="border: 1px solid var(--mud-palette-lines-default); border-radius: 16px;">
+    <div class="d-flex gap-2 align-center flex-wrap">
+        <MudTextField @bind-Value="@_quickInput"
+                      Immediate="true"
+                      Placeholder="z. B. 500g Kartoffeln, Mehlig kochend"
+                      Variant="Variant.Outlined"
+                      Margin="Margin.Dense"
+                      Style="flex: 1; min-width: 240px;"
+                      OnKeyDown="@(async (e) => { if (e.Key == "Enter") await QuickAddAsync(); })" />
+
+        <MudButton Variant="Variant.Filled" Color="Color.Success" OnClick="@QuickAddAsync"
+                   StartIcon="@Icons.Material.Filled.Add" Style="height: 40px;">
+            Hinzufügen
+        </MudButton>
+    </div>
+
+    @{
+        var suggestions = GetPantrySuggestions();
+    }
+    @if (suggestions.Count > 0)
+    {
+        <div class="mt-2 pt-2" style="border-top: 1px solid var(--mud-palette-lines-default);">
+            <MudText Typo="Typo.caption" Color="Color.Secondary" Class="d-block mb-1">
+                Passende Artikel aus der Vorratskammer (klicken zum Übernehmen):
+            </MudText>
+            <div class="d-flex flex-column gap-1">
+                @foreach (var suggestion in suggestions)
+                {
+                    string suggestionNote = SanitizePantryNote(suggestion.Note);
+                    <div class="agenda-event-row"
+                         style="background-color: var(--mud-palette-background); border: 1px solid var(--mud-palette-lines-default);"
+                         @onclick="@(() => SelectPantrySuggestionAsync(suggestion))">
+                        <MudIcon Icon="@Icons.Material.Filled.Kitchen" Size="Size.Small" Color="Color.Success" />
+                        <span style="font-weight: 600; font-size: 14px;">@suggestion.Name</span>
+                        @if (!string.IsNullOrWhiteSpace(suggestionNote))
+                        {
+                            <span style="color: var(--mud-palette-text-secondary); font-size: 13px;">
+                                — @suggestionNote
+                            </span>
+                        }
+                        <MudSpacer />
+                        <MudChip T="string" Size="Size.Small" Variant="Variant.Outlined" Color="Color.Default">
+                            Vorrat: @UnitConverter.FormatQuantityWithUnit(suggestion.Quantity, suggestion.Unit)
+                        </MudChip>
+                    </div>
+                }
+            </div>
+        </div>
+    }
+</MudPaper>
+
+@if (_isLoading)
+{
+    <div class="d-flex justify-center pa-8">
+        <MudProgressCircular Color="Color.Success" Indeterminate="true" />
+    </div>
+}
+else
+{
+    <!-- Filter nach Familienmitglied, Sortierung & Supermarkt-Laufrichtung -->
+    <MudPaper Elevation="0" Class="pa-3 mb-4 d-flex flex-column gap-3" Style="border: 1px solid var(--mud-palette-lines-default); border-radius: 16px;">
+        <div class="d-flex align-center gap-2 flex-wrap">
+            <MudText Typo="Typo.caption" Style="color: var(--mud-palette-text-secondary); font-weight: 600;" Class="mr-1">MITGLIED:</MudText>
+            <MudChip T="Guid?" Size="Size.Small" Variant="@(_selectedMemberId == null ? Variant.Filled : Variant.Outlined)"
+                     Color="Color.Success" OnClick="@(() => _selectedMemberId = null)">
+                Alle
+            </MudChip>
+            @foreach (var m in _familyMembers)
+            {
+                <MudChip T="Guid?" Size="Size.Small" Variant="@(_selectedMemberId == m.Id ? Variant.Filled : Variant.Outlined)"
+                         Style="@($"background-color: {(_selectedMemberId == m.Id ? m.ColorHex : "transparent")}; color: {(_selectedMemberId == m.Id ? "white" : m.ColorHex)}; border-color: {m.ColorHex};")"
+                         OnClick="@(() => _selectedMemberId = m.Id)">
+                    @m.Name
+                </MudChip>
+            }
+        </div>
+
+        <div class="d-flex align-center gap-3 flex-wrap">
+            <MudSelect T="ShoppingSortMode" @bind-Value="@_sortMode" Label="Sortierung" Variant="Variant.Outlined"
+                       Margin="Margin.Dense" Style="min-width: 220px; max-width: 260px;">
+                <MudSelectItem Value="@ShoppingSortMode.Category">Nach Kategorie (Laufrichtung)</MudSelectItem>
+                <MudSelectItem Value="@ShoppingSortMode.Dish">Nach zugewiesenem Gericht</MudSelectItem>
+                <MudSelectItem Value="@ShoppingSortMode.Name">Alphabetisch (A–Z)</MudSelectItem>
+            </MudSelect>
+
+            @if (_sortMode == ShoppingSortMode.Category)
+            {
+                <MudSelect T="Guid?" @bind-Value="@_selectedSupermarketId" Label="Supermarkt (Laufrichtung)" Variant="Variant.Outlined"
+                           Margin="Margin.Dense" Style="min-width: 220px; max-width: 280px;">
+                    <MudSelectItem T="Guid?" Value="@((Guid?)null)">Standard-Reihenfolge</MudSelectItem>
+                    @foreach (var market in _supermarkets)
+                    {
+                        <MudSelectItem T="Guid?" Value="@((Guid?)market.Id)">@market.Name</MudSelectItem>
+                    }
+                </MudSelect>
+            }
+        </div>
+    </MudPaper>
+
+    <!-- Filter Tabs -->
+    <MudTabs @bind-ActivePanelIndex="@_activeTabIndex" Elevation="0" Rounded="true" ApplyEffectsToContainer="true" TabPanelsClass="pt-4" Color="Color.Success">
+        <MudTabPanel Text="@($"Offen ({GetFilteredItems(false).Count})")">
+            @RenderItemList(GetFilteredItems(false), false)
+        </MudTabPanel>
+        <MudTabPanel Text="@($"Gekauft ({GetFilteredItems(true).Count})")">
+            @RenderItemList(GetFilteredItems(true), true)
+        </MudTabPanel>
+        <MudTabPanel Text="@($"Alle ({GetFilteredItems(null).Count})")">
+            @RenderItemList(GetFilteredItems(null), null)
+        </MudTabPanel>
+    </MudTabs>
+}
+
+<!-- Dialog: Artikel hinzufügen / bearbeiten -->
+<MudDialog @bind-Visible="@_dialogVisible" Options="@_dialogOptions">
+    <TitleContent>
+        <MudText Typo="Typo.h6">@(_editingItemId is null ? "Artikel zur Einkaufsliste hinzufügen" : "Artikel bearbeiten")</MudText>
+    </TitleContent>
+    <DialogContent>
+        <MudTextField @bind-Value="@_newName" Label="Artikelname" Required="true" Variant="Variant.Outlined" Class="mb-3" />
+
+        <div class="d-flex gap-3 mb-3">
+            <GermanDecimalField @bind-Value="@_newQuantity" Label="Menge" Min="0.1m" Variant="Variant.Outlined" />
+            <MudSelect T="string" @bind-Value="@_newUnit" Label="Einheit" Variant="Variant.Outlined">
+                @foreach (string unit in GetUnitOptions())
+                {
+                    <MudSelectItem Value="@unit">@unit</MudSelectItem>
+                }
+            </MudSelect>
+        </div>
+
+        <MudSelect T="string" @bind-Value="@_newCategory" Label="Kategorie" Variant="Variant.Outlined" Class="mb-3">
+            @foreach (var cat in _categories)
+            {
+                <MudSelectItem Value="@cat.Name">@cat.Name</MudSelectItem>
+            }
+        </MudSelect>
+
+        <MudSelect T="Guid?" @bind-Value="@_newMemberId" Label="Zugewiesen an" Variant="Variant.Outlined" Class="mb-3">
+            <MudSelectItem T="Guid?" Value="@((Guid?)null)">Niemand speziell</MudSelectItem>
+            @foreach (var m in _familyMembers)
+            {
+                <MudSelectItem T="Guid?" Value="@((Guid?)m.Id)">@m.Name (@m.Role)</MudSelectItem>
+            }
+        </MudSelect>
+
+        <MudTextField @bind-Value="@_newNote" Label="Notiz / Details" Variant="Variant.Outlined" Lines="2" />
+    </DialogContent>
+    <DialogActions>
+        <MudButton OnClick="@(() => _dialogVisible = false)">Abbrechen</MudButton>
+        <MudButton Color="Color.Success" Variant="Variant.Filled" OnClick="@SaveDialogAsync">Speichern</MudButton>
+    </DialogActions>
+</MudDialog>
+
+<!-- Dialog: Kategorien & Supermärkte verwalten -->
+<MudDialog @bind-Visible="@_settingsDialogVisible" Options="@_settingsDialogOptions">
+    <TitleContent>
+        <MudText Typo="Typo.h6">Kategorien &amp; Supermärkte verwalten</MudText>
+    </TitleContent>
+    <DialogContent>
+        <MudTabs Elevation="0" Rounded="true" Color="Color.Success" TabPanelsClass="pt-4">
+            <MudTabPanel Text="Kategorien">
+                <div class="d-flex gap-2 mb-3">
+                    <MudTextField @bind-Value="@_newCategoryName" Placeholder="Neue Kategorie (z. B. Tiefkühl, Drogerie)..."
+                                  Variant="Variant.Outlined" Margin="Margin.Dense" Style="flex: 1;" />
+                    <MudButton Variant="Variant.Filled" Color="Color.Success" OnClick="@CreateCategoryAsync">
+                        Anlegen
+                    </MudButton>
+                </div>
+
+                <div class="d-flex flex-column gap-2" style="max-height: 360px; overflow-y: auto;">
+                    @foreach (var cat in _categories)
+                    {
+                        <div class="d-flex align-center gap-2 pa-2"
+                             style="background-color: var(--mud-palette-background); border-radius: 10px; border: 1px solid var(--mud-palette-lines-default);">
+                            @if (_editingCategoryId == cat.Id)
+                            {
+                                <MudTextField @bind-Value="@_editingCategoryName" Variant="Variant.Outlined" Margin="Margin.Dense" Style="flex: 1;" />
+                                <MudIconButton Icon="@Icons.Material.Filled.Check" Size="Size.Small" Color="Color.Success"
+                                               OnClick="@(() => SaveRenameCategoryAsync(cat.Id))" />
+                                <MudIconButton Icon="@Icons.Material.Filled.Close" Size="Size.Small" Color="Color.Default"
+                                               OnClick="@(() => _editingCategoryId = null)" />
+                            }
+                            else
+                            {
+                                <MudText Typo="Typo.body2" Style="flex: 1; font-weight: 500;">@cat.Name</MudText>
+                                <MudIconButton Icon="@Icons.Material.Filled.Edit" Size="Size.Small" Color="Color.Default"
+                                               OnClick="@(() => StartRenameCategory(cat))" />
+                                <MudIconButton Icon="@Icons.Material.Filled.Delete" Size="Size.Small" Color="Color.Error"
+                                               OnClick="@(() => DeleteCategoryAsync(cat.Id))" />
+                            }
+                        </div>
+                    }
+                </div>
+            </MudTabPanel>
+
+            <MudTabPanel Text="Supermärkte (Laufrichtung)">
+                <div class="d-flex gap-2 mb-3">
+                    <MudTextField @bind-Value="@_newSupermarketName" Placeholder="Neuer Supermarkt (z. B. REWE, ALDI)..."
+                                  Variant="Variant.Outlined" Margin="Margin.Dense" Style="flex: 1;" />
+                    <MudButton Variant="Variant.Filled" Color="Color.Success" OnClick="@CreateSupermarketAsync">
+                        Anlegen
+                    </MudButton>
+                </div>
+
+                @if (_supermarkets.Count == 0)
+                {
+                    <MudAlert Severity="Severity.Info" Variant="Variant.Outlined">
+                        Legen Sie einen Supermarkt an, um die Kategorien in der gewünschten Laufrichtung zu sortieren.
+                    </MudAlert>
+                }
+                else
+                {
+                    <div class="d-flex align-center gap-2 mb-3">
+                        <MudSelect T="Guid?" Value="@_editingSupermarketId" ValueChanged="@OnEditingSupermarketChanged"
+                                   Label="Supermarkt auswählen" Variant="Variant.Outlined" Margin="Margin.Dense" Style="flex: 1;">
+                            @foreach (var market in _supermarkets)
+                            {
+                                <MudSelectItem T="Guid?" Value="@((Guid?)market.Id)">@market.Name</MudSelectItem>
+                            }
+                        </MudSelect>
+                        @if (_editingSupermarketId.HasValue)
+                        {
+                            <MudIconButton Icon="@Icons.Material.Filled.Delete" Color="Color.Error"
+                                           OnClick="@(() => DeleteSupermarketAsync(_editingSupermarketId.Value))" />
+                        }
+                    </div>
+
+                    @if (_editingSupermarketId.HasValue)
+                    {
+                        <MudText Typo="Typo.caption" Color="Color.Secondary" Class="d-block mb-2">
+                            Sortieren Sie die Kategorien mit den Pfeilen in die Laufrichtung dieses Supermarkts:
+                        </MudText>
+                        <div class="d-flex flex-column gap-1" style="max-height: 300px; overflow-y: auto;">
+                            @for (int idx = 0; idx < _editingOrderCategoryIds.Count; idx++)
+                            {
+                                int i = idx;
+                                Guid catId = _editingOrderCategoryIds[i];
+                                var catObj = _categories.FirstOrDefault(c => c.Id == catId);
+                                if (catObj is null) continue;
+
+                                <div class="d-flex align-center justify-space-between pa-2"
+                                     style="background-color: var(--mud-palette-background); border-radius: 10px; border: 1px solid var(--mud-palette-lines-default);">
+                                    <span style="font-size: 13px; font-weight: 500;">@(i + 1). @catObj.Name</span>
+                                    <div class="d-flex gap-1">
+                                        <MudIconButton Icon="@Icons.Material.Filled.ArrowUpward" Size="Size.Small"
+                                                       Disabled="@(i == 0)" OnClick="@(() => MoveCategoryOrder(i, -1))" />
+                                        <MudIconButton Icon="@Icons.Material.Filled.ArrowDownward" Size="Size.Small"
+                                                       Disabled="@(i == _editingOrderCategoryIds.Count - 1)" OnClick="@(() => MoveCategoryOrder(i, 1))" />
+                                    </div>
+                                </div>
+                            }
+                        </div>
+                        <div class="d-flex justify-end mt-3">
+                            <MudButton Variant="Variant.Filled" Color="Color.Success" Size="Size.Small" OnClick="@SaveSupermarketOrderAsync">
+                                Laufrichtung speichern
+                            </MudButton>
+                        </div>
+                    }
+                }
+            </MudTabPanel>
+        </MudTabs>
+    </DialogContent>
+    <DialogActions>
+        <MudButton OnClick="@(() => _settingsDialogVisible = false)">Schließen</MudButton>
+    </DialogActions>
+</MudDialog>
+
+@code {
+    private enum ShoppingSortMode
+    {
+        Category,
+        Dish,
+        Name
+    }
+
+    private sealed record ParsedShoppingInput(decimal Quantity, string Unit, string Name, string Note, bool HasExplicitQuantityOrUnit);
+
+    private List<ShoppingListItemDto> _items = [];
+    private List<PantryItemDto> _pantryItems = [];
+    private List<FamilyMemberDto> _familyMembers = [];
+    private List<ShoppingCategoryDto> _categories = [];
+    private List<SupermarketDto> _supermarkets = [];
+    private List<MeasurementUnitDto> _units = [];
+    private bool _isLoading = true;
+    private bool _isCheckingOffers = false;
+
+    // Filter & Sortierung
+    private Guid? _selectedMemberId = null;
+    private ShoppingSortMode _sortMode = ShoppingSortMode.Category;
+    private Guid? _selectedSupermarketId = null;
+
+    // Schnell-Hinzufügen per Freitext
+    private string _quickInput = string.Empty;
+
+    // Dialog (Artikel hinzufügen / bearbeiten)
+    private bool _dialogVisible = false;
+    private DialogOptions _dialogOptions = new() { MaxWidth = MaxWidth.Small, FullWidth = true };
+    private Guid? _editingItemId = null;
+    private string _newName = string.Empty;
+    private decimal _newQuantity = 1;
+    private string _newUnit = "Stk";
+    private string _newCategory = "Allgemein";
+    private string _newNote = string.Empty;
+    private Guid? _newMemberId = null;
+
+    // Dialog (Kategorien & Supermärkte verwalten)
+    private bool _settingsDialogVisible = false;
+    private DialogOptions _settingsDialogOptions = new() { MaxWidth = MaxWidth.Small, FullWidth = true };
+    private string _newCategoryName = string.Empty;
+    private Guid? _editingCategoryId = null;
+    private string _editingCategoryName = string.Empty;
+    private string _newSupermarketName = string.Empty;
+    private Guid? _editingSupermarketId = null;
+    private List<Guid> _editingOrderCategoryIds = [];
+
+    [SupplyParameterFromQuery(Name = "filter")]
+    private string? FilterParam { get; set; }
+
+    private int _activeTabIndex = 0;
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (string.Equals(FilterParam, "open", StringComparison.OrdinalIgnoreCase))
+        {
+            _activeTabIndex = 0;
+        }
+
+        _familyMembers = await _familyMemberService.GetAllAsync();
+        await LoadItemsAsync();
+    }
+
+    private async Task LoadItemsAsync()
+    {
+        _isLoading = true;
+        try
+        {
+            _items = await _shoppingListService.GetAllAsync();
+            _pantryItems = await _pantryService.GetAllAsync();
+            _categories = await _shoppingSettingsService.GetCategoriesAsync();
+            _supermarkets = await _shoppingSettingsService.GetSupermarketsAsync();
+            _units = await _unitService.GetAllAsync();
+
+            if (_selectedSupermarketId.HasValue && _supermarkets.All(s => s.Id != _selectedSupermarketId.Value))
+            {
+                _selectedSupermarketId = null;
+            }
+        }
+        finally
+        {
+            _isLoading = false;
+        }
+    }
+
+    private async Task CheckOffersAsync()
+    {
+        _isCheckingOffers = true;
+        try
+        {
+            var result = await _shoppingListService.CheckOffersAsync();
+            if (!string.IsNullOrWhiteSpace(result.Message))
+            {
+                _snackbar.Add(result.Message, Severity.Warning);
+            }
+            else if (result.OffersFoundCount > 0)
+            {
+                _snackbar.Add($"{result.OffersFoundCount} Angebot(e) für {result.CheckedItemsCount} offene Artikel gefunden!", Severity.Success);
+            }
+            else
+            {
+                _snackbar.Add($"Keine aktuellen Angebote für die {result.CheckedItemsCount} offenen Artikel gefunden.", Severity.Info);
+            }
+
+            _items = await _shoppingListService.GetAllAsync();
+        }
+        catch (Exception ex)
+        {
+            _snackbar.Add($"Fehler bei der Angebotssuche: {ex.Message}", Severity.Error);
+        }
+        finally
+        {
+            _isCheckingOffers = false;
+        }
+    }
+
+    private List<string> GetUnitOptions()
+    {
+        List<string> options = _units.Select(u => u.Name).ToList();
+        if (options.Count == 0)
+        {
+            options = ["Stk", "g", "kg", "ml", "l", "Packung", "Dose", "Bund"];
+        }
+
+        if (!string.IsNullOrWhiteSpace(_newUnit) &&
+            !options.Any(o => string.Equals(o, _newUnit.Trim(), StringComparison.OrdinalIgnoreCase)))
+        {
+            options.Add(_newUnit.Trim());
+        }
+
+        return options;
+    }
+
+    private List<ShoppingListItemDto> GetFilteredItems(bool? purchasedFilter)
+    {
+        IEnumerable<ShoppingListItemDto> query = _items;
+
+        if (purchasedFilter.HasValue)
+        {
+            query = query.Where(i => i.IsPurchased == purchasedFilter.Value);
+        }
+
+        if (_selectedMemberId.HasValue)
+        {
+            query = query.Where(i => i.AssignedFamilyMemberId == _selectedMemberId.Value);
+        }
+
+        return _sortMode switch
+        {
+            ShoppingSortMode.Category => query
+                .OrderBy(i => GetCategorySortIndex(i.Category))
+                .ThenBy(i => i.Category)
+                .ThenBy(i => i.Name)
+                .ToList(),
+            ShoppingSortMode.Dish => query
+                .OrderBy(i => string.IsNullOrWhiteSpace(i.Note) ? 1 : 0)
+                .ThenBy(i => i.Note)
+                .ThenBy(i => i.Name)
+                .ToList(),
+            _ => query
+                .OrderBy(i => i.Name)
+                .ToList()
+        };
+    }
+
+    private int GetCategorySortIndex(string categoryName)
+    {
+        var cat = _categories.FirstOrDefault(c => string.Equals(c.Name, categoryName, StringComparison.OrdinalIgnoreCase));
+        if (cat is null)
+        {
+            return int.MaxValue;
+        }
+
+        if (_selectedSupermarketId.HasValue)
+        {
+            var market = _supermarkets.FirstOrDefault(s => s.Id == _selectedSupermarketId.Value);
+            if (market is not null)
+            {
+                int idx = market.OrderedCategoryIds.IndexOf(cat.Id);
+                if (idx >= 0)
+                {
+                    return idx;
+                }
+            }
+        }
+
+        return cat.DefaultSortOrder;
+    }
+
+    #region Kategorien & Supermärkte verwalten
+    private void OpenSettingsDialog()
+    {
+        _newCategoryName = string.Empty;
+        _editingCategoryId = null;
+        _newSupermarketName = string.Empty;
+        if (_supermarkets.Count > 0 && (_editingSupermarketId is null || _supermarkets.All(s => s.Id != _editingSupermarketId.Value)))
+        {
+            _editingSupermarketId = _supermarkets[0].Id;
+        }
+
+        LoadEditingSupermarketOrder();
+        _settingsDialogVisible = true;
+    }
+
+    private async Task CreateCategoryAsync()
+    {
+        if (string.IsNullOrWhiteSpace(_newCategoryName))
+        {
+            return;
+        }
+
+        await _shoppingSettingsService.CreateCategoryAsync(_newCategoryName.Trim());
+        _newCategoryName = string.Empty;
+        _categories = await _shoppingSettingsService.GetCategoriesAsync();
+        LoadEditingSupermarketOrder();
+        _snackbar.Add("Kategorie angelegt!", Severity.Success);
+    }
+
+    private void StartRenameCategory(ShoppingCategoryDto cat)
+    {
+        _editingCategoryId = cat.Id;
+        _editingCategoryName = cat.Name;
+    }
+
+    private async Task SaveRenameCategoryAsync(Guid id)
+    {
+        if (string.IsNullOrWhiteSpace(_editingCategoryName))
+        {
+            return;
+        }
+
+        await _shoppingSettingsService.UpdateCategoryAsync(id, _editingCategoryName.Trim());
+        _editingCategoryId = null;
+        await LoadItemsAsync();
+        _snackbar.Add("Kategorie umbenannt!", Severity.Success);
+    }
+
+    private async Task DeleteCategoryAsync(Guid id)
+    {
+        await _shoppingSettingsService.DeleteCategoryAsync(id);
+        _categories = await _shoppingSettingsService.GetCategoriesAsync();
+        LoadEditingSupermarketOrder();
+        _snackbar.Add("Kategorie gelöscht.", Severity.Info);
+    }
+
+    private async Task CreateSupermarketAsync()
+    {
+        if (string.IsNullOrWhiteSpace(_newSupermarketName))
+        {
+            return;
+        }
+
+        var created = await _shoppingSettingsService.CreateSupermarketAsync(_newSupermarketName.Trim());
+        _newSupermarketName = string.Empty;
+        _supermarkets = await _shoppingSettingsService.GetSupermarketsAsync();
+        _editingSupermarketId = created.Id;
+        LoadEditingSupermarketOrder();
+        _snackbar.Add($"Supermarkt '{created.Name}' angelegt!", Severity.Success);
+    }
+
+    private async Task DeleteSupermarketAsync(Guid id)
+    {
+        await _shoppingSettingsService.DeleteSupermarketAsync(id);
+        _supermarkets = await _shoppingSettingsService.GetSupermarketsAsync();
+        _editingSupermarketId = _supermarkets.FirstOrDefault()?.Id;
+        if (_selectedSupermarketId == id)
+        {
+            _selectedSupermarketId = null;
+        }
+
+        LoadEditingSupermarketOrder();
+        _snackbar.Add("Supermarkt gelöscht.", Severity.Info);
+    }
+
+    private void OnEditingSupermarketChanged(Guid? marketId)
+    {
+        _editingSupermarketId = marketId;
+        LoadEditingSupermarketOrder();
+    }
+
+    private void LoadEditingSupermarketOrder()
+    {
+        if (!_editingSupermarketId.HasValue)
+        {
+            _editingOrderCategoryIds = [];
+            return;
+        }
+
+        var market = _supermarkets.FirstOrDefault(s => s.Id == _editingSupermarketId.Value);
+        List<Guid> ordered = market?.OrderedCategoryIds.Where(id => _categories.Any(c => c.Id == id)).ToList() ?? [];
+
+        // Neue Kategorien anhängen, die im Supermarkt noch nicht einsortiert waren
+        foreach (var cat in _categories)
+        {
+            if (!ordered.Contains(cat.Id))
+            {
+                ordered.Add(cat.Id);
+            }
+        }
+
+        _editingOrderCategoryIds = ordered;
+    }
+
+    private void MoveCategoryOrder(int index, int delta)
+    {
+        int targetIndex = index + delta;
+        if (targetIndex < 0 || targetIndex >= _editingOrderCategoryIds.Count)
+        {
+            return;
+        }
+
+        (_editingOrderCategoryIds[index], _editingOrderCategoryIds[targetIndex]) =
+            (_editingOrderCategoryIds[targetIndex], _editingOrderCategoryIds[index]);
+    }
+
+    private async Task SaveSupermarketOrderAsync()
+    {
+        if (!_editingSupermarketId.HasValue)
+        {
+            return;
+        }
+
+        await _shoppingSettingsService.UpdateSupermarketCategoryOrderAsync(_editingSupermarketId.Value, _editingOrderCategoryIds);
+        _supermarkets = await _shoppingSettingsService.GetSupermarketsAsync();
+        _snackbar.Add("Laufrichtung gespeichert!", Severity.Success);
+    }
+    #endregion
+
+    private async Task TogglePurchasedAsync(Guid id, bool isPurchased)
+    {
+        await _shoppingListService.SetPurchasedStatusAsync(id, isPurchased);
+        if (isPurchased)
+        {
+            _snackbar.Add("Artikel gekauft und automatisch zur Vorratskammer hinzugefügt!", Severity.Success);
+        }
+        await LoadItemsAsync();
+    }
+
+    private async Task QuickAddAsync()
+    {
+        if (string.IsNullOrWhiteSpace(_quickInput))
+        {
+            return;
+        }
+
+        ParsedShoppingInput parsed = ParseShoppingInput(_quickInput);
+        if (string.IsNullOrWhiteSpace(parsed.Name))
+        {
+            return;
+        }
+
+        CreateShoppingListItemDto dto = new(
+            parsed.Name,
+            parsed.Quantity,
+            parsed.Unit,
+            "Allgemein",
+            parsed.Note,
+            null
+        );
+
+        await _shoppingListService.CreateAsync(dto);
+        _quickInput = string.Empty;
+        _snackbar.Add($"'{parsed.Name}' ({UnitConverter.FormatQuantity(parsed.Quantity)} {parsed.Unit}) hinzugefügt!", Severity.Success);
+        await LoadItemsAsync();
+    }
+
+    private async Task SelectPantrySuggestionAsync(PantryItemDto pantryItem)
+    {
+        ParsedShoppingInput parsed = ParseShoppingInput(_quickInput);
+        decimal quantity = parsed.HasExplicitQuantityOrUnit ? parsed.Quantity : 1m;
+        string unit = parsed.HasExplicitQuantityOrUnit ? parsed.Unit : pantryItem.Unit;
+        string sanitizedPantryNote = SanitizePantryNote(pantryItem.Note);
+        string note = !string.IsNullOrWhiteSpace(sanitizedPantryNote) ? sanitizedPantryNote : parsed.Note;
+
+        CreateShoppingListItemDto dto = new(
+            pantryItem.Name,
+            quantity,
+            unit,
+            "Allgemein",
+            note,
+            null
+        );
+
+        await _shoppingListService.CreateAsync(dto);
+        _quickInput = string.Empty;
+        _snackbar.Add($"'{pantryItem.Name}' ({UnitConverter.FormatQuantity(quantity)} {unit}) aus Vorratsvorschlag hinzugefügt!", Severity.Success);
+        await LoadItemsAsync();
+    }
+
+    private List<PantryItemDto> GetPantrySuggestions()
+    {
+        if (string.IsNullOrWhiteSpace(_quickInput))
+        {
+            return [];
+        }
+
+        ParsedShoppingInput parsed = ParseShoppingInput(_quickInput);
+        string term = parsed.Name.Trim();
+        if (term.Length < 2)
+        {
+            return [];
+        }
+
+        return _pantryItems
+            .Where(p => p.Name.Contains(term, StringComparison.OrdinalIgnoreCase) ||
+                        SanitizePantryNote(p.Note).Contains(term, StringComparison.OrdinalIgnoreCase))
+            .OrderBy(p => p.Name)
+            .ThenBy(p => SanitizePantryNote(p.Note))
+            .Take(8)
+            .ToList();
+    }
+
+    private static ParsedShoppingInput ParseShoppingInput(string input)
+    {
+        string text = input.Trim();
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            return new ParsedShoppingInput(1m, "Stk", string.Empty, string.Empty, false);
+        }
+
+        decimal quantity = 1m;
+        string unit = "Stk";
+        bool hasExplicit = false;
+        string rest = text;
+
+        // 1. Optional Anzahl + Einheit am Anfang erkennen (z. B. "500g ...", "1,5 l ...", "2 ...")
+        Match match = Regex.Match(
+            text,
+            @"^\s*(\d+(?:[.,]\d+)?)\s*(kg|g|ml|l|stk|st|stück|packung|pck|pkg|bund|dose|dosen|flasche|flaschen|becher|el|tl|scheiben|scheibe|glas|gläser)?(?:\s+|$)(.*)$",
+            RegexOptions.IgnoreCase);
+
+        if (match.Success && !string.IsNullOrWhiteSpace(match.Groups[3].Value))
+        {
+            string qtyStr = match.Groups[1].Value.Replace(',', '.');
+            if (decimal.TryParse(qtyStr, NumberStyles.Any, CultureInfo.InvariantCulture, out decimal parsedQty) && parsedQty > 0)
+            {
+                quantity = parsedQty;
+                hasExplicit = true;
+            }
+
+            string rawUnit = match.Groups[2].Value;
+            if (!string.IsNullOrWhiteSpace(rawUnit))
+            {
+                unit = NormalizeUnit(rawUnit);
+                hasExplicit = true;
+            }
+
+            rest = match.Groups[3].Value.Trim();
+        }
+
+        // 2. Kommagetrennt in Hauptnamen und Beschreibung aufteilen
+        int commaIndex = rest.IndexOf(',');
+        string name;
+        string note = string.Empty;
+        if (commaIndex >= 0)
+        {
+            name = rest[..commaIndex].Trim();
+            note = rest[(commaIndex + 1)..].Trim();
+        }
+        else
+        {
+            name = rest.Trim();
+        }
+
+        return new ParsedShoppingInput(quantity, unit, name, note, hasExplicit);
+    }
+
+    private static string NormalizeUnit(string rawUnit) => rawUnit.Trim().ToLowerInvariant() switch
+    {
+        "g" => "g",
+        "kg" => "kg",
+        "ml" => "ml",
+        "l" => "l",
+        "stk" or "st" or "stück" => "Stk",
+        "packung" or "pck" or "pkg" => "Packung",
+        "bund" => "Bund",
+        "dose" or "dosen" => "Dose",
+        "flasche" or "flaschen" => "Flasche",
+        "becher" => "Becher",
+        "el" => "EL",
+        "tl" => "TL",
+        "scheibe" or "scheiben" => "Scheibe",
+        "glas" or "gläser" => "Glas",
+        _ => rawUnit.Trim()
+    };
+
+    private void OpenAddDialog()
+    {
+        _editingItemId = null;
+        _newName = string.Empty;
+        _newQuantity = 1;
+        _newUnit = "Stk";
+        _newCategory = "Allgemein";
+        _newNote = string.Empty;
+        _newMemberId = null;
+        _dialogVisible = true;
+    }
+
+    private void OpenEditDialog(ShoppingListItemDto item)
+    {
+        _editingItemId = item.Id;
+        _newName = item.Name;
+        _newQuantity = item.Quantity;
+        _newUnit = item.Unit;
+        _newCategory = item.Category;
+        _newNote = item.Note;
+        _newMemberId = item.AssignedFamilyMemberId;
+        _dialogVisible = true;
+    }
+
+    private async Task UpdateCategoryAsync(ShoppingListItemDto item, string newCategory)
+    {
+        if (item.Category == newCategory)
+        {
+            return;
+        }
+
+        UpdateShoppingListItemDto dto = new(
+            item.Name,
+            item.Quantity,
+            item.Unit,
+            newCategory,
+            item.Note,
+            item.AssignedFamilyMemberId
+        );
+
+        await _shoppingListService.UpdateAsync(item.Id, dto);
+        _snackbar.Add($"Kategorie auf '{newCategory}' geändert.", Severity.Success);
+        await LoadItemsAsync();
+    }
+
+    private async Task SaveDialogAsync()
+    {
+        if (string.IsNullOrWhiteSpace(_newName))
+        {
+            _snackbar.Add("Bitte geben Sie einen Artikelnamen ein.", Severity.Warning);
+            return;
+        }
+
+        if (_editingItemId is null)
+        {
+            CreateShoppingListItemDto dto = new(
+                _newName.Trim(),
+                _newQuantity,
+                _newUnit,
+                _newCategory,
+                _newNote.Trim(),
+                _newMemberId
+            );
+
+            await _shoppingListService.CreateAsync(dto);
+            _snackbar.Add("Artikel hinzugefügt!", Severity.Success);
+        }
+        else
+        {
+            UpdateShoppingListItemDto dto = new(
+                _newName.Trim(),
+                _newQuantity,
+                _newUnit,
+                _newCategory,
+                _newNote.Trim(),
+                _newMemberId
+            );
+
+            await _shoppingListService.UpdateAsync(_editingItemId.Value, dto);
+            _snackbar.Add("Artikel aktualisiert!", Severity.Success);
+        }
+
+        _dialogVisible = false;
+        await LoadItemsAsync();
+    }
+
+    private async Task DeleteItemAsync(Guid id)
+    {
+        await _shoppingListService.DeleteAsync(id);
+        _snackbar.Add("Artikel gelöscht.", Severity.Info);
+        await LoadItemsAsync();
+    }
+
+    private async Task ClearPurchasedItems()
+    {
+        int count = await _shoppingListService.ClearPurchasedItemsAsync();
+        _snackbar.Add($"{count} erledigte Artikel wurden aufgeräumt.", Severity.Success);
+        await LoadItemsAsync();
+    }
+
+    private sealed record MergedShoppingDisplayItem(
+        string Name,
+        decimal Quantity,
+        string Unit,
+        string Category,
+        bool IsPurchased,
+        string Subtitle,
+        List<ShoppingListItemDto> SourceItems
+    );
+
+    private List<MergedShoppingDisplayItem> BuildDisplayItems(List<ShoppingListItemDto> list)
+    {
+        if (_sortMode == ShoppingSortMode.Dish)
+        {
+            return list.Select(i => new MergedShoppingDisplayItem(
+                i.Name,
+                i.Quantity,
+                i.Unit,
+                i.Category,
+                i.IsPurchased,
+                BuildSingleSubtitle(i),
+                [i])).ToList();
+        }
+
+        List<MergedShoppingDisplayItem> result = [];
+        List<ShoppingListItemDto> remaining = [.. list];
+
+        while (remaining.Count > 0)
+        {
+            ShoppingListItemDto first = remaining[0];
+            remaining.RemoveAt(0);
+
+            if (first.IsPurchased)
+            {
+                result.Add(new MergedShoppingDisplayItem(
+                    first.Name, first.Quantity, first.Unit, first.Category, true,
+                    BuildSingleSubtitle(first), [first]));
+                continue;
+            }
+
+            string firstCustomNote = IsRecipeNote(first.Note) ? string.Empty : first.Note.Trim();
+            List<ShoppingListItemDto> group = [first];
+
+            for (int i = remaining.Count - 1; i >= 0; i--)
+            {
+                ShoppingListItemDto candidate = remaining[i];
+                if (candidate.IsPurchased)
+                {
+                    continue;
+                }
+
+                string candCustomNote = IsRecipeNote(candidate.Note) ? string.Empty : candidate.Note.Trim();
+                if (string.Equals(first.Name.Trim(), candidate.Name.Trim(), StringComparison.OrdinalIgnoreCase) &&
+                    string.Equals(firstCustomNote, candCustomNote, StringComparison.OrdinalIgnoreCase) &&
+                    UnitConverter.AreCompatible(first.Unit, candidate.Unit))
+                {
+                    group.Insert(1, candidate);
+                    remaining.RemoveAt(i);
+                }
+            }
+
+            decimal totalQty = group[0].Quantity;
+            string totalUnit = group[0].Unit;
+            for (int g = 1; g < group.Count; g++)
+            {
+                (totalQty, totalUnit) = UnitConverter.AddQuantities(totalQty, totalUnit, group[g].Quantity, group[g].Unit);
+            }
+
+            (totalQty, totalUnit) = UnitConverter.NormalizeDisplay(totalQty, totalUnit);
+
+            string subtitle = group.Count == 1
+                ? BuildSingleSubtitle(group[0])
+                : string.Join(" • ", group.Select(x =>
+                    UnitConverter.FormatQuantityWithUnit(x.Quantity, x.Unit) +
+                    (!string.IsNullOrWhiteSpace(x.Note) ? $" ({x.Note})" : string.Empty)));
+
+            result.Add(new MergedShoppingDisplayItem(
+                first.Name,
+                totalQty,
+                totalUnit,
+                first.Category,
+                false,
+                subtitle,
+                group));
+        }
+
+        return result;
+    }
+
+    private static bool IsRecipeNote(string note)
+    {
+        return !string.IsNullOrWhiteSpace(note) &&
+               (note.StartsWith("Für Rezept ", StringComparison.OrdinalIgnoreCase) ||
+                note.StartsWith("Für ", StringComparison.OrdinalIgnoreCase));
+    }
+
+    private static string SanitizePantryNote(string? note)
+    {
+        return string.IsNullOrWhiteSpace(note) || IsRecipeNote(note)
+            ? string.Empty
+            : note.Trim();
+    }
+
+    private static string BuildSingleSubtitle(ShoppingListItemDto item)
+    {
+        List<string> parts = [UnitConverter.FormatQuantityWithUnit(item.Quantity, item.Unit), item.Category];
+        if (!string.IsNullOrWhiteSpace(item.AssignedFamilyMemberName))
+        {
+            parts.Add($"({item.AssignedFamilyMemberName})");
+        }
+        if (!string.IsNullOrWhiteSpace(item.Note))
+        {
+            parts.Add(item.Note);
+        }
+        return string.Join(" • ", parts);
+    }
+
+    private async Task ToggleMergedPurchasedAsync(MergedShoppingDisplayItem merged, bool isPurchased)
+    {
+        foreach (var src in merged.SourceItems)
+        {
+            await _shoppingListService.SetPurchasedStatusAsync(src.Id, isPurchased);
+        }
+
+        if (isPurchased)
+        {
+            _snackbar.Add("Artikel gekauft und automatisch zur Vorratskammer hinzugefügt!", Severity.Success);
+        }
+        await LoadItemsAsync();
+    }
+
+    private async Task UpdateMergedCategoryAsync(MergedShoppingDisplayItem merged, string newCategory)
+    {
+        foreach (var src in merged.SourceItems)
+        {
+            if (src.Category != newCategory)
+            {
+                await _shoppingListService.UpdateAsync(src.Id, new UpdateShoppingListItemDto(
+                    src.Name, src.Quantity, src.Unit, newCategory, src.Note, src.AssignedFamilyMemberId));
+            }
+        }
+
+        _snackbar.Add($"Kategorie auf '{newCategory}' geändert.", Severity.Success);
+        await LoadItemsAsync();
+    }
+
+    private async Task DeleteMergedItemsAsync(MergedShoppingDisplayItem merged)
+    {
+        foreach (var src in merged.SourceItems)
+        {
+            await _shoppingListService.DeleteAsync(src.Id);
+        }
+
+        _snackbar.Add("Artikel gelöscht.", Severity.Info);
+        await LoadItemsAsync();
+    }
+
+    private RenderFragment RenderItemList(List<ShoppingListItemDto> list, bool? purchasedFilter) => __builder =>
+    {
+        var displayItems = BuildDisplayItems(list);
+
+        if (displayItems.Count == 0)
+        {
+            <MudPaper Elevation="0" Class="pa-8 text-center" Style="border: 1px solid var(--mud-palette-lines-default); border-radius: 16px;">
+                <MudIcon Icon="@Icons.Material.Filled.CheckCircleOutline" Size="Size.Large" Color="Color.Success" Class="mb-2" />
+                <MudText Typo="Typo.body1">Keine Artikel in dieser Ansicht.</MudText>
+            </MudPaper>
+        }
+        else
+        {
+            <MudPaper Elevation="0" Style="border: 1px solid var(--mud-palette-lines-default); border-radius: 16px;">
+                <MudList T="MergedShoppingDisplayItem" Dense="true" Class="pa-2">
+                    @foreach (var merged in displayItems)
+                    {
+                        string itemKey = string.Join("-", merged.SourceItems.Select(s => s.Id));
+                        <MudListItem @key="@itemKey" T="MergedShoppingDisplayItem" Class="pa-2 my-1" Style="@($"border-radius: 12px; background-color: var(--mud-palette-background); opacity: {(merged.IsPurchased ? "0.65" : "1")};")">
+                            <div class="d-flex justify-space-between align-center width-100">
+                                <div class="d-flex align-center gap-3">
+                                    <MudCheckBox T="bool" Value="@merged.IsPurchased" Color="Color.Success"
+                                                 ValueChanged="@((bool val) => ToggleMergedPurchasedAsync(merged, val))" />
+                                    <div>
+                                        <MudText Typo="Typo.body1" Style="@($"font-weight: 500; {(merged.IsPurchased ? "text-decoration: line-through; color: #757575;" : "")}")">
+                                            @UnitConverter.FormatQuantityWithUnit(merged.Quantity, merged.Unit) @merged.Name
+                                        </MudText>
+                                        <MudText Typo="Typo.caption" Color="Color.Secondary">
+                                            @merged.Subtitle
+                                        </MudText>
+                                        @{
+                                            var bestOffer = merged.SourceItems.FirstOrDefault(s => !string.IsNullOrWhiteSpace(s.BestOfferPrice));
+                                        }
+                                        @if (bestOffer is not null)
+                                        {
+                                            <div class="d-flex align-center gap-1 flex-wrap mt-1">
+                                                <MudIcon Icon="@Icons.Material.Filled.LocalOffer" Size="Size.Small" Color="Color.Warning" Style="font-size: 14px;" />
+                                                <span style="font-size: 0.75rem; font-weight: 600; color: #ffb74d;">
+                                                    @bestOffer.BestOfferMarket: @bestOffer.BestOfferPrice
+                                                </span>
+                                                @if (!string.IsNullOrWhiteSpace(bestOffer.BestOfferTitle))
+                                                {
+                                                    <span style="font-size: 0.72rem; color: var(--mud-palette-text-secondary);">
+                                                        (@bestOffer.BestOfferTitle)
+                                                    </span>
+                                                }
+                                                @if (!string.IsNullOrWhiteSpace(bestOffer.BestOfferUrl))
+                                                {
+                                                    <a href="@bestOffer.BestOfferUrl" target="_blank" rel="noopener noreferrer"
+                                                       style="font-size: 0.72rem; color: #81c784; text-decoration: underline; display: inline-flex; align-items: center; gap: 2px;">
+                                                        Zum Angebot
+                                                        <MudIcon Icon="@Icons.Material.Filled.OpenInNew" Style="font-size: 12px;" />
+                                                    </a>
+                                                }
+                                            </div>
+                                        }
+                                    </div>
+                                </div>
+                                <div class="d-flex align-center gap-1">
+                                    <MudMenu AnchorOrigin="Origin.BottomRight" TransformOrigin="Origin.TopRight" Dense="true">
+                                        <ActivatorContent>
+                                            <div @onclick="@context.ToggleAsync" style="cursor: pointer; display: inline-flex;">
+                                                <MudChip T="string" Size="Size.Small" Variant="Variant.Outlined" Color="Color.Default">
+                                                    @merged.Category
+                                                </MudChip>
+                                            </div>
+                                        </ActivatorContent>
+                                        <ChildContent>
+                                            @foreach (var cat in _categories)
+                                            {
+                                                <MudMenuItem OnClick="@(() => UpdateMergedCategoryAsync(merged, cat.Name))">
+                                                    @cat.Name
+                                                </MudMenuItem>
+                                            }
+                                        </ChildContent>
+                                    </MudMenu>
+                                    @if (merged.SourceItems.Count == 1)
+                                    {
+                                        <MudTooltip Text="Artikel bearbeiten">
+                                            <MudIconButton Icon="@Icons.Material.Filled.Edit" Size="Size.Small" Color="Color.Default"
+                                                           OnClick="@(() => OpenEditDialog(merged.SourceItems[0]))" />
+                                        </MudTooltip>
+                                    }
+                                    <MudIconButton Icon="@Icons.Material.Filled.Delete" Size="Size.Small" Color="Color.Default"
+                                                   OnClick="@(() => DeleteMergedItemsAsync(merged))" />
+                                </div>
+                            </div>
+                        </MudListItem>
+                    }
+                </MudList>
+            </MudPaper>
+        }
+    };
+}

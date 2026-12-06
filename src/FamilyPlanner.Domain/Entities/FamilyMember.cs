@@ -7,6 +7,10 @@ namespace FamilyPlanner.Domain.Entities;
 /// </summary>
 public sealed class FamilyMember : BaseEntity
 {
+    public Guid FamilyGroupId { get; set; }
+
+    public FamilyGroup? FamilyGroup { get; set; }
+
     public string Name { get; set; } = string.Empty;
 
     public string Role { get; set; } = "Mitglied";
@@ -20,6 +24,8 @@ public sealed class FamilyMember : BaseEntity
     public string? GoogleCalendarId { get; set; }
 
     public DateTime? BirthDate { get; set; }
+
+    public bool IsStudent { get; set; }
 
     public bool IsActive { get; set; } = true;
 
