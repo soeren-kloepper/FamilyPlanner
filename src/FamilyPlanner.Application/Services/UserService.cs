@@ -86,6 +86,41 @@ public sealed class UserService : IUserService
         return await _db.Users.AnyAsync(u => u.Email.ToLower() == normalized, cancellationToken);
     }
 
+    public async Task ChangePasswordAsync(
+        Guid userId,
+        string currentPassword,
+        string newPassword,
+        CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(currentPassword))
+        {
+            throw new ArgumentException("Das aktuelle Passwort darf nicht leer sein.", nameof(currentPassword));
+        }
+
+        if (string.IsNullOrWhiteSpace(newPassword) || newPassword.Length < 6)
+        {
+            throw new ArgumentException("Das neue Passwort muss mindestens 6 Zeichen lang sein.", nameof(newPassword));
+        }
+
+        User? user = await _db.Users.FirstOrDefaultAsync(u => u.Id == userId && u.IsActive, cancellationToken);
+        if (user is null)
+        {
+            throw new InvalidOperationException("Der angemeldete Benutzer wurde nicht gefunden.");
+        }
+
+        if (!VerifyPassword(currentPassword, user.PasswordHash))
+        {
+            _logger.LogWarning("Passwortänderung fehlgeschlagen: Ungültiges aktuelles Passwort für Benutzer {UserId}.", userId);
+            throw new InvalidOperationException("Das aktuelle Passwort ist nicht korrekt.");
+        }
+
+        user.PasswordHash = HashPassword(newPassword);
+        user.UpdatedAt = DateTime.UtcNow;
+        await _db.SaveChangesAsync(cancellationToken);
+
+        _logger.LogInformation("Passwort für Benutzer '{Email}' erfolgreich geändert.", user.Email);
+    }
+
     public static string HashPassword(string password)
     {
         byte[] salt = RandomNumberGenerator.GetBytes(16);

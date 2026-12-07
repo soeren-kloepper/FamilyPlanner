@@ -55,6 +55,9 @@
                 <MudMenuItem Icon="@Icons.Material.Filled.People" Href="familie">
                     Familienprofile
                 </MudMenuItem>
+                <MudMenuItem Icon="@Icons.Material.Filled.LockReset" OnClick="@OpenChangePasswordDialog">
+                    Passwort ändern
+                </MudMenuItem>
                 <MudDivider />
                 <MudMenuItem Icon="@Icons.Material.Filled.Logout" OnClick="@LogoutAsync">
                     Abmelden
@@ -77,8 +80,11 @@
     </MudMainContent>
 </MudLayout>
 
+<ChangePasswordDialog @bind-Visible="_changePasswordDialogOpen" />
+
 @code {
     private bool _drawerOpen = true;
+    private bool _changePasswordDialogOpen;
     private string _userName = "FamilyPlanner";
     private string _userEmail = string.Empty;
 
@@ -131,6 +137,11 @@
     private async Task LogoutAsync()
     {
         await _authService.LogoutAsync();
+    }
+
+    private void OpenChangePasswordDialog()
+    {
+        _changePasswordDialogOpen = true;
     }
 
     private string CurrentPageTitle

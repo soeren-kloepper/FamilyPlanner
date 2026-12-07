@@ -164,6 +164,30 @@ public sealed class ClientAuthService
         await HandleSessionExpiredAsync();
     }
 
+    public async Task<(bool Success, string? Error)> ChangePasswordAsync(string currentPassword, string newPassword)
+    {
+        string? accessToken = await GetValidAccessTokenAsync();
+        if (string.IsNullOrWhiteSpace(accessToken))
+        {
+            return (false, "Deine Sitzung ist abgelaufen. Bitte melde dich erneut an.");
+        }
+
+        using HttpRequestMessage req = new(HttpMethod.Post, "api/auth/change-password")
+        {
+            Content = JsonContent.Create(new ChangePasswordRequestDto(currentPassword, newPassword))
+        };
+        req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", accessToken);
+
+        HttpResponseMessage response = await _rawHttp.SendAsync(req);
+        if (!response.IsSuccessStatusCode)
+        {
+            string msg = await response.Content.ReadAsStringAsync();
+            return (false, string.IsNullOrWhiteSpace(msg) ? "Passwort konnte nicht geändert werden." : msg.Trim('"'));
+        }
+
+        return (true, null);
+    }
+
     public async Task HandleSessionExpiredAsync()
     {
         await ClearTokensInternalAsync();

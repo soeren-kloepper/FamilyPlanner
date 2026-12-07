@@ -70,3 +70,11 @@ public sealed record AcceptInvitationRequestDto(
     string? FirstName = null,
     string? LastName = null
 );
+
+/// <summary>
+/// Anfrage zum Ändern des eigenen Passworts.
+/// </summary>
+public sealed record ChangePasswordRequestDto(
+    string CurrentPassword,
+    string NewPassword
+);

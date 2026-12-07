@@ -20,6 +20,7 @@ public sealed class AuthenticationEndpointDefinition : IEndpointDefinition
         app.MapPost("api/auth/login", (Delegate)LoginAsync);
         app.MapPost("api/auth/refresh", (Delegate)RefreshAsync);
         app.MapPost("api/auth/logout", (Delegate)LogoutAsync).RequireAuthorization();
+        app.MapPost("api/auth/change-password", (Delegate)ChangePasswordAsync).RequireAuthorization();
         app.MapGet("api/auth/me", (Delegate)GetCurrentUserAsync);
 
         app.MapGet("api/auth/invitation/{token}", (Delegate)GetInvitationInfoAsync);
@@ -98,6 +99,32 @@ public sealed class AuthenticationEndpointDefinition : IEndpointDefinition
         }
 
         return Results.NoContent();
+    }
+
+    private static async Task<IResult> ChangePasswordAsync(
+        ChangePasswordRequestDto dto,
+        HttpContext http,
+        IUserService userSrv,
+        CancellationToken ct)
+    {
+        if (!Guid.TryParse(http.User.FindFirstValue(ClaimTypes.NameIdentifier), out Guid userId))
+        {
+            return Results.Unauthorized();
+        }
+
+        try
+        {
+            await userSrv.ChangePasswordAsync(userId, dto.CurrentPassword, dto.NewPassword, ct);
+            return Results.NoContent();
+        }
+        catch (ArgumentException ex)
+        {
+            return Results.BadRequest(ex.Message);
+        }
+        catch (InvalidOperationException ex)
+        {
+            return Results.BadRequest(ex.Message);
+        }
     }
 
     private static async Task<IResult> GetCurrentUserAsync(HttpContext http, AppDbContext db, CancellationToken ct)

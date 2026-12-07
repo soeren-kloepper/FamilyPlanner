@@ -11,4 +11,6 @@ public interface IUserService
     Task<UserDto> RegisterAsync(RegisterUserDto dto, CancellationToken cancellationToken = default);
 
     Task<bool> ExistsAsync(string email, CancellationToken cancellationToken = default);
+
+    Task ChangePasswordAsync(Guid userId, string currentPassword, string newPassword, CancellationToken cancellationToken = default);
 }
