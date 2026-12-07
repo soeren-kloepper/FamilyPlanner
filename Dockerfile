@@ -12,7 +12,8 @@ COPY ["src/FamilyPlanner.Web/FamilyPlanner.Web.csproj", "src/FamilyPlanner.Web/"
 RUN dotnet restore "src/FamilyPlanner.Web/FamilyPlanner.Web.csproj"
 
 COPY src/ src/
-RUN dotnet publish "src/FamilyPlanner.Web/FamilyPlanner.Web.csproj" -c Release -o /app/publish --no-restore /p:UseAppHost=false
+RUN dotnet publish "src/FamilyPlanner.Web/FamilyPlanner.Web.csproj" -c Release -o /app/publish /p:UseAppHost=false \
+    && test -f /app/publish/wwwroot/_framework/blazor.web.js
 
 FROM mcr.microsoft.com/dotnet/aspnet:10.0 AS final
 WORKDIR /app
