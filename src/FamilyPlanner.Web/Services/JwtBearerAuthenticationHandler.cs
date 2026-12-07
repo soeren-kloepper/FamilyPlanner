@@ -1,5 +1,6 @@
 using System.Security.Claims;
 using System.Text.Encodings.Web;
+using FamilyPlanner.Shared.Helpers;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.Extensions.Options;
 
@@ -55,13 +56,14 @@ public sealed class JwtBearerAuthenticationHandler : AuthenticationHandler<Authe
 
     protected override Task HandleChallengeAsync(AuthenticationProperties properties)
     {
-        if (Request.Path.StartsWithSegments("/api"))
+        if (Request.Path.StartsWithSegments("/api") || Request.Path.StartsWithSegments("/hubs"))
         {
             Response.StatusCode = StatusCodes.Status401Unauthorized;
             return Task.CompletedTask;
         }
 
-        Response.Redirect("/anmelden");
+        string requestedUrl = $"{Request.Path}{Request.QueryString}";
+        Response.Redirect(ReturnUrlHelper.BuildLoginUrl(requestedUrl));
         return Task.CompletedTask;
     }
 }
