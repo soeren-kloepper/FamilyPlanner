@@ -54,13 +54,25 @@
             </MudButton>
         </EditForm>
 
-        <div class="mt-5 pa-3 text-center" style="background-color: var(--mud-palette-background); border-radius: 10px; border: 1px dashed var(--mud-palette-lines-default);">
-            <MudText Typo="Typo.caption" Color="Color.Secondary" Style="display: block;">
-                Zugänge werden über die Familienverwaltung per Einladungslink eingerichtet.
-            </MudText>
-            <MudText Typo="Typo.caption" Style="color: #81c784; font-family: monospace;">
-                Standard-Admin: admin@familyplanner.local / Admin123!
-            </MudText>
+        @if (_showDefaultAdminHint)
+        {
+            <div class="mt-5 pa-3 text-center" style="background-color: var(--mud-palette-background); border-radius: 10px; border: 1px dashed var(--mud-palette-lines-default);">
+                <MudText Typo="Typo.caption" Color="Color.Secondary" Style="display: block;">
+                    Zugänge werden über die Familienverwaltung per Einladungslink eingerichtet.
+                </MudText>
+                <MudText Typo="Typo.caption" Style="color: #81c784; font-family: monospace;">
+                    Standard-Admin: admin@familyplanner.local / Admin123!
+                </MudText>
+            </div>
+        }
+
+        <div class="d-flex justify-center gap-4 mt-4 flex-wrap">
+            <MudLink Href="/datenschutz" Target="_blank" Typo="Typo.caption" Color="Color.Secondary">Datenschutz</MudLink>
+            <MudLink Href="/nutzungsbedingungen" Target="_blank" Typo="Typo.caption" Color="Color.Secondary">Nutzungsbedingungen</MudLink>
+            @if (_showImprint)
+            {
+                <MudLink Href="/impressum" Target="_blank" Typo="Typo.caption" Color="Color.Secondary">Impressum</MudLink>
+            }
         </div>
     </MudPaper>
 </div>
@@ -75,6 +87,8 @@
 
     private readonly LoginFormModel _loginModel = new();
     private bool _isSubmitting = false;
+    private bool _showDefaultAdminHint = false;
+    private bool _showImprint = false;
     private string? _errorMessage;
 
     protected override async Task OnInitializedAsync()
@@ -83,7 +97,12 @@
         if (!string.IsNullOrWhiteSpace(token))
         {
             _navigationManager.NavigateTo("/");
+            return;
         }
+
+        LoginHintStatusDto hintStatus = await _authService.GetLoginHintStatusAsync();
+        _showDefaultAdminHint = hintStatus.ShowDefaultAdminHint;
+        _showImprint = hintStatus.ShowImprint;
     }
 
     private async Task HandleLoginAsync()
