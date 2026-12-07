@@ -1,0 +1,145 @@
+@inject ClientAuthService _authService
+@inject ISnackbar _snackbar
+
+<MudDialog Visible="@Visible" VisibleChanged="@OnVisibleChangedAsync" Options="@_dialogOptions">
+    <TitleContent>
+        <div class="d-flex align-center gap-2">
+            <MudIcon Icon="@Icons.Material.Filled.AlternateEmail" Color="Color.Success" />
+            <MudText Typo="Typo.h6">E-Mail-Adresse ändern</MudText>
+        </div>
+    </TitleContent>
+    <DialogContent>
+        <div class="d-flex flex-column gap-3">
+            @if (!string.IsNullOrWhiteSpace(_errorMessage))
+            {
+                <MudAlert Severity="Severity.Error" Variant="Variant.Outlined" Dense="true">
+                    @_errorMessage
+                </MudAlert>
+            }
+
+            @if (!string.IsNullOrWhiteSpace(CurrentEmail))
+            {
+                <MudText Typo="Typo.caption" Color="Color.Secondary">
+                    Aktuelle E-Mail-Adresse: <strong>@CurrentEmail</strong>
+                </MudText>
+            }
+
+            <MudTextField @bind-Value="_newEmail"
+                          Label="Neue E-Mail-Adresse"
+                          InputType="InputType.Email"
+                          Variant="Variant.Outlined"
+                          Disabled="@_isSubmitting"
+                          Required="true" />
+
+            <MudTextField @bind-Value="_currentPassword"
+                          Label="Aktuelles Passwort zur Bestätigung"
+                          Variant="Variant.Outlined"
+                          InputType="@(_showPassword ? InputType.Text : InputType.Password)"
+                          Adornment="Adornment.End"
+                          AdornmentIcon="@(_showPassword ? Icons.Material.Filled.VisibilityOff : Icons.Material.Filled.Visibility)"
+                          OnAdornmentClick="@(() => _showPassword = !_showPassword)"
+                          Disabled="@_isSubmitting"
+                          Required="true" />
+        </div>
+    </DialogContent>
+    <DialogActions>
+        <MudButton Variant="Variant.Text" OnClick="@CloseAsync" Disabled="@_isSubmitting">
+            Abbrechen
+        </MudButton>
+        <MudButton Variant="Variant.Filled" Color="Color.Success" OnClick="@SubmitAsync" Disabled="@_isSubmitting">
+            @if (_isSubmitting)
+            {
+                <MudProgressCircular Size="Size.Small" Indeterminate="true" Class="mr-2" />
+                <span>Speichern...</span>
+            }
+            else
+            {
+                <span>E-Mail speichern</span>
+            }
+        </MudButton>
+    </DialogActions>
+</MudDialog>
+
+@code {
+    private static readonly DialogOptions _dialogOptions = new()
+    {
+        MaxWidth = MaxWidth.ExtraSmall,
+        FullWidth = true,
+        CloseOnEscapeKey = true
+    };
+
+    private string _newEmail = string.Empty;
+    private string _currentPassword = string.Empty;
+    private string? _errorMessage;
+    private bool _isSubmitting;
+    private bool _showPassword;
+
+    [Parameter]
+    public bool Visible { get; set; }
+
+    [Parameter]
+    public EventCallback<bool> VisibleChanged { get; set; }
+
+    [Parameter]
+    public string CurrentEmail { get; set; } = string.Empty;
+
+    private async Task OnVisibleChangedAsync(bool visible)
+    {
+        if (!visible)
+        {
+            ResetForm();
+        }
+
+        await VisibleChanged.InvokeAsync(visible);
+    }
+
+    private async Task CloseAsync()
+    {
+        ResetForm();
+        await VisibleChanged.InvokeAsync(false);
+    }
+
+    private async Task SubmitAsync()
+    {
+        _errorMessage = null;
+
+        string trimmedEmail = _newEmail.Trim();
+        if (string.IsNullOrWhiteSpace(trimmedEmail) || !trimmedEmail.Contains('@') || !trimmedEmail.Contains('.'))
+        {
+            _errorMessage = "Bitte gib eine gültige E-Mail-Adresse ein.";
+            return;
+        }
+
+        if (string.IsNullOrWhiteSpace(_currentPassword))
+        {
+            _errorMessage = "Bitte gib dein aktuelles Passwort zur Bestätigung ein.";
+            return;
+        }
+
+        _isSubmitting = true;
+        try
+        {
+            var (success, error) = await _authService.ChangeEmailAsync(_currentPassword, trimmedEmail);
+            if (!success)
+            {
+                _errorMessage = error ?? "E-Mail-Adresse konnte nicht geändert werden.";
+                return;
+            }
+
+            _snackbar.Add("Deine E-Mail-Adresse wurde erfolgreich geändert.", Severity.Success);
+            await CloseAsync();
+        }
+        finally
+        {
+            _isSubmitting = false;
+        }
+    }
+
+    private void ResetForm()
+    {
+        _newEmail = string.Empty;
+        _currentPassword = string.Empty;
+        _errorMessage = null;
+        _showPassword = false;
+    }
+}

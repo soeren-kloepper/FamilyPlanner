@@ -49,6 +49,19 @@ public sealed class ClientAuthService
         return true;
     }
 
+    public async Task<LoginHintStatusDto> GetLoginHintStatusAsync()
+    {
+        try
+        {
+            return await _rawHttp.GetFromJsonAsync<LoginHintStatusDto>("api/auth/login-hint")
+                ?? new LoginHintStatusDto(false, false);
+        }
+        catch
+        {
+            return new LoginHintStatusDto(false, false);
+        }
+    }
+
     public async Task<InvitationInfoDto> GetInvitationInfoAsync(string token)
     {
         return await _rawHttp.GetFromJsonAsync<InvitationInfoDto>($"api/auth/invitation/{Uri.EscapeDataString(token)}")
@@ -183,6 +196,37 @@ public sealed class ClientAuthService
         {
             string msg = await response.Content.ReadAsStringAsync();
             return (false, string.IsNullOrWhiteSpace(msg) ? "Passwort konnte nicht geändert werden." : msg.Trim('"'));
+        }
+
+        return (true, null);
+    }
+
+    public async Task<(bool Success, string? Error)> ChangeEmailAsync(string currentPassword, string newEmail)
+    {
+        string? accessToken = await GetValidAccessTokenAsync();
+        if (string.IsNullOrWhiteSpace(accessToken))
+        {
+            return (false, "Deine Sitzung ist abgelaufen. Bitte melde dich erneut an.");
+        }
+
+        using HttpRequestMessage req = new(HttpMethod.Post, "api/auth/change-email")
+        {
+            Content = JsonContent.Create(new ChangeEmailRequestDto(currentPassword, newEmail))
+        };
+        req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", accessToken);
+
+        HttpResponseMessage response = await _rawHttp.SendAsync(req);
+        if (!response.IsSuccessStatusCode)
+        {
+            string msg = await response.Content.ReadAsStringAsync();
+            return (false, string.IsNullOrWhiteSpace(msg) ? "E-Mail-Adresse konnte nicht geändert werden." : msg.Trim('"'));
+        }
+
+        AuthTokenResponseDto? tokens = await response.Content.ReadFromJsonAsync<AuthTokenResponseDto>();
+        if (tokens is not null)
+        {
+            await SaveTokensAsync(tokens);
+            OnAuthStateChanged?.Invoke();
         }
 
         return (true, null);

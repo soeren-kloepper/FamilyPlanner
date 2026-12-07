@@ -38,4 +38,6 @@ public sealed class User : BaseEntity
     public string? AppRefreshToken { get; set; }
 
     public DateTime? AppRefreshTokenExpiresAt { get; set; }
+
+    public DateTime? LastLoginAt { get; set; }
 }

@@ -21,7 +21,9 @@ public sealed class AuthenticationEndpointDefinition : IEndpointDefinition
         app.MapPost("api/auth/refresh", (Delegate)RefreshAsync);
         app.MapPost("api/auth/logout", (Delegate)LogoutAsync).RequireAuthorization();
         app.MapPost("api/auth/change-password", (Delegate)ChangePasswordAsync).RequireAuthorization();
+        app.MapPost("api/auth/change-email", (Delegate)ChangeEmailAsync).RequireAuthorization();
         app.MapGet("api/auth/me", (Delegate)GetCurrentUserAsync);
+        app.MapGet("api/auth/login-hint", (Delegate)GetLoginHintStatusAsync);
 
         app.MapGet("api/auth/invitation/{token}", (Delegate)GetInvitationInfoAsync);
         app.MapPost("api/auth/accept-invitation", (Delegate)AcceptInvitationAsync);
@@ -48,11 +50,32 @@ public sealed class AuthenticationEndpointDefinition : IEndpointDefinition
             return Results.Unauthorized();
         }
 
+        user.LastLoginAt = DateTime.UtcNow;
+
         DateTime refreshExpiresAt = dto.KeepLoggedIn
             ? DateTime.UtcNow.AddDays(30)
             : DateTime.UtcNow.AddHours(24);
 
         return Results.Ok(await IssueTokensAsync(user, refreshExpiresAt, db, jwtService, ct));
+    }
+
+    private static async Task<IResult> GetLoginHintStatusAsync(
+        AppDbContext db,
+        Microsoft.Extensions.Options.IOptions<ImprintConfig> imprintOptions,
+        CancellationToken ct)
+    {
+        User? defaultAdmin = await db.Users
+            .AsNoTracking()
+            .FirstOrDefaultAsync(
+                u => u.IsActive && u.Role.ToLower() == "admin" && u.Email.ToLower() == "admin@familyplanner.local",
+                ct);
+
+        bool showHint = defaultAdmin is not null &&
+            !defaultAdmin.LastLoginAt.HasValue &&
+            string.IsNullOrWhiteSpace(defaultAdmin.AppRefreshToken) &&
+            UserService.VerifyPassword("Admin123!", defaultAdmin.PasswordHash);
+
+        return Results.Ok(new LoginHintStatusDto(showHint, imprintOptions.Value.Enabled));
     }
 
     private static async Task<IResult> RefreshAsync(
@@ -125,6 +148,45 @@ public sealed class AuthenticationEndpointDefinition : IEndpointDefinition
         {
             return Results.BadRequest(ex.Message);
         }
+    }
+
+    private static async Task<IResult> ChangeEmailAsync(
+        ChangeEmailRequestDto dto,
+        HttpContext http,
+        IUserService userSrv,
+        AppDbContext db,
+        JwtTokenService jwtService,
+        CancellationToken ct)
+    {
+        if (!Guid.TryParse(http.User.FindFirstValue(ClaimTypes.NameIdentifier), out Guid userId))
+        {
+            return Results.Unauthorized();
+        }
+
+        try
+        {
+            await userSrv.ChangeEmailAsync(userId, dto.CurrentPassword, dto.NewEmail, ct);
+        }
+        catch (ArgumentException ex)
+        {
+            return Results.BadRequest(ex.Message);
+        }
+        catch (InvalidOperationException ex)
+        {
+            return Results.BadRequest(ex.Message);
+        }
+
+        User? user = await db.Users.FirstOrDefaultAsync(u => u.Id == userId && u.IsActive, ct);
+        if (user is null)
+        {
+            return Results.Unauthorized();
+        }
+
+        DateTime refreshExpiresAt = user.AppRefreshTokenExpiresAt.HasValue && user.AppRefreshTokenExpiresAt.Value > DateTime.UtcNow
+            ? user.AppRefreshTokenExpiresAt.Value
+            : DateTime.UtcNow.AddHours(24);
+
+        return Results.Ok(await IssueTokensAsync(user, refreshExpiresAt, db, jwtService, ct));
     }
 
     private static async Task<IResult> GetCurrentUserAsync(HttpContext http, AppDbContext db, CancellationToken ct)

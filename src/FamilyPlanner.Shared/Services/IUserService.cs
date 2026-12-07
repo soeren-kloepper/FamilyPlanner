@@ -13,4 +13,6 @@ public interface IUserService
     Task<bool> ExistsAsync(string email, CancellationToken cancellationToken = default);
 
     Task ChangePasswordAsync(Guid userId, string currentPassword, string newPassword, CancellationToken cancellationToken = default);
+
+    Task ChangeEmailAsync(Guid userId, string currentPassword, string newEmail, CancellationToken cancellationToken = default);
 }
