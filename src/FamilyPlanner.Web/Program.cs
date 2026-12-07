@@ -12,6 +12,7 @@ using FamilyPlanner.Web.EndpointDefinitions;
 using FamilyPlanner.Web.Hubs;
 using FamilyPlanner.Web.Services;
 using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.EntityFrameworkCore;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -151,6 +152,14 @@ builder.Services.AddAuthentication(options =>
 
 builder.Services.AddAuthorization();
 
+// Reverse-Proxy-Header (X-Forwarded-Proto / X-Forwarded-Host) für HTTPS-OAuth-Redirects auswerten
+builder.Services.Configure<ForwardedHeadersOptions>(options =>
+{
+    options.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto | ForwardedHeaders.XForwardedHost;
+    options.KnownIPNetworks.Clear();
+    options.KnownProxies.Clear();
+});
+
 // Endpoint Definitions für REST-API & Auth
 builder.Services.AddEndpointDefinitions(typeof(AuthenticationEndpointDefinition));
 
@@ -173,6 +182,8 @@ using (var scope = app.Services.CreateScope())
 }
 
 // Pipeline konfigurieren
+app.UseForwardedHeaders();
+
 if (app.Environment.IsDevelopment())
 {
     // Deaktiviert, da der .NET-10-WASM-Debug-Proxy beim F5-Start in Edge/Chrome zu STATUS_ACCESS_VIOLATION/Freezes führt
