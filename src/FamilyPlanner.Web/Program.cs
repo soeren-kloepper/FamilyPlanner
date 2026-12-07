@@ -33,6 +33,7 @@ builder.Services.AddHttpClient<IRecipeImageStorageService, RecipeImageStorageSer
 builder.Services.AddHttpContextAccessor();
 builder.Services.AddScoped<ICurrentUserContext, CurrentUserContext>();
 builder.Services.AddSingleton<JwtTokenService>();
+builder.Services.Configure<ImprintConfig>(builder.Configuration.GetSection(ImprintConfig.SectionName));
 
 // JWT Bearer Authentifizierung für die App + Google OAuth 2.0 ausschließlich für Kalender-Sync
 string googleClientId = builder.Configuration["GoogleCalendar:ClientId"] ?? string.Empty;

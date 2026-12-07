@@ -70,3 +70,24 @@ public sealed record AcceptInvitationRequestDto(
     string? FirstName = null,
     string? LastName = null
 );
+
+/// <summary>
+/// Anfrage zum Ändern des eigenen Passworts.
+/// </summary>
+public sealed record ChangePasswordRequestDto(
+    string CurrentPassword,
+    string NewPassword
+);
+
+/// <summary>
+/// Anfrage zum Ändern der eigenen E-Mail-Adresse.
+/// </summary>
+public sealed record ChangeEmailRequestDto(
+    string CurrentPassword,
+    string NewEmail
+);
+
+/// <summary>
+/// Gibt an, ob der Hinweis zum Standard-Admin und der Impressum-Link auf der Anmeldeseite angezeigt werden sollen.
+/// </summary>
+public sealed record LoginHintStatusDto(bool ShowDefaultAdminHint, bool ShowImprint = false);

@@ -86,6 +86,106 @@ public sealed class UserService : IUserService
         return await _db.Users.AnyAsync(u => u.Email.ToLower() == normalized, cancellationToken);
     }
 
+    public async Task ChangePasswordAsync(
+        Guid userId,
+        string currentPassword,
+        string newPassword,
+        CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(currentPassword))
+        {
+            throw new ArgumentException("Das aktuelle Passwort darf nicht leer sein.", nameof(currentPassword));
+        }
+
+        if (string.IsNullOrWhiteSpace(newPassword) || newPassword.Length < 6)
+        {
+            throw new ArgumentException("Das neue Passwort muss mindestens 6 Zeichen lang sein.", nameof(newPassword));
+        }
+
+        User? user = await _db.Users.FirstOrDefaultAsync(u => u.Id == userId && u.IsActive, cancellationToken);
+        if (user is null)
+        {
+            throw new InvalidOperationException("Der angemeldete Benutzer wurde nicht gefunden.");
+        }
+
+        if (!VerifyPassword(currentPassword, user.PasswordHash))
+        {
+            _logger.LogWarning("Passwortänderung fehlgeschlagen: Ungültiges aktuelles Passwort für Benutzer {UserId}.", userId);
+            throw new InvalidOperationException("Das aktuelle Passwort ist nicht korrekt.");
+        }
+
+        user.PasswordHash = HashPassword(newPassword);
+        user.UpdatedAt = DateTime.UtcNow;
+        await _db.SaveChangesAsync(cancellationToken);
+
+        _logger.LogInformation("Passwort für Benutzer '{Email}' erfolgreich geändert.", user.Email);
+    }
+
+    public async Task ChangeEmailAsync(
+        Guid userId,
+        string currentPassword,
+        string newEmail,
+        CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(currentPassword))
+        {
+            throw new ArgumentException("Das aktuelle Passwort darf nicht leer sein.", nameof(currentPassword));
+        }
+
+        string normalized = newEmail.Trim().ToLowerInvariant();
+        if (string.IsNullOrWhiteSpace(normalized) || !normalized.Contains('@') || !normalized.Contains('.'))
+        {
+            throw new ArgumentException("Bitte gib eine gültige E-Mail-Adresse ein.", nameof(newEmail));
+        }
+
+        User? user = await _db.Users.FirstOrDefaultAsync(u => u.Id == userId && u.IsActive, cancellationToken);
+        if (user is null)
+        {
+            throw new InvalidOperationException("Der angemeldete Benutzer wurde nicht gefunden.");
+        }
+
+        if (!VerifyPassword(currentPassword, user.PasswordHash))
+        {
+            _logger.LogWarning("E-Mail-Änderung fehlgeschlagen: Ungültiges Passwort für Benutzer {UserId}.", userId);
+            throw new InvalidOperationException("Das aktuelle Passwort ist nicht korrekt.");
+        }
+
+        if (string.Equals(user.Email, normalized, StringComparison.OrdinalIgnoreCase))
+        {
+            throw new InvalidOperationException("Die neue E-Mail-Adresse entspricht bereits deiner aktuellen Adresse.");
+        }
+
+        bool emailInUse = await _db.Users.AnyAsync(
+            u => u.Email.ToLower() == normalized && u.Id != userId,
+            cancellationToken);
+        if (emailInUse)
+        {
+            throw new InvalidOperationException($"Die E-Mail-Adresse '{normalized}' wird bereits verwendet.");
+        }
+
+        string previousEmail = user.Email;
+        user.Email = normalized;
+        user.UpdatedAt = DateTime.UtcNow;
+
+        // Verknüpftes Familienmitglied synchron halten, falls dort dieselbe E-Mail hinterlegt war
+        if (user.FamilyMemberId.HasValue)
+        {
+            FamilyMember? member = await _db.FamilyMembers.FirstOrDefaultAsync(
+                m => m.Id == user.FamilyMemberId.Value,
+                cancellationToken);
+            if (member is not null &&
+                (string.IsNullOrWhiteSpace(member.Email) ||
+                 string.Equals(member.Email, previousEmail, StringComparison.OrdinalIgnoreCase)))
+            {
+                member.Email = normalized;
+            }
+        }
+
+        await _db.SaveChangesAsync(cancellationToken);
+
+        _logger.LogInformation("E-Mail-Adresse für Benutzer {UserId} von '{OldEmail}' auf '{NewEmail}' geändert.", userId, previousEmail, normalized);
+    }
+
     public static string HashPassword(string password)
     {
         byte[] salt = RandomNumberGenerator.GetBytes(16);

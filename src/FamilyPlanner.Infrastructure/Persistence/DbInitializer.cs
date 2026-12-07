@@ -78,6 +78,7 @@ public static class DbInitializer
             await EnsureColumnExistsAsync(connection, "ShoppingListItems", "BestOfferCheckedAt", "TEXT NULL");
             await EnsureColumnExistsAsync(connection, "Users", "AppRefreshToken", "TEXT NULL");
             await EnsureColumnExistsAsync(connection, "Users", "AppRefreshTokenExpiresAt", "TEXT NULL");
+            await EnsureColumnExistsAsync(connection, "Users", "LastLoginAt", "TEXT NULL");
             await EnsureColumnExistsAsync(connection, "FamilyMembers", "IsStudent", "INTEGER NOT NULL DEFAULT 0");
             await EnsureColumnExistsAsync(connection, "PantryItems", "ReservedQuantity", "TEXT NOT NULL DEFAULT '0'");
             await EnsureColumnExistsAsync(connection, "PantryItems", "IsPendingPutAway", "INTEGER NOT NULL DEFAULT 0");

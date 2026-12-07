@@ -55,6 +55,12 @@
                 <MudMenuItem Icon="@Icons.Material.Filled.People" Href="familie">
                     Familienprofile
                 </MudMenuItem>
+                <MudMenuItem Icon="@Icons.Material.Filled.AlternateEmail" OnClick="@OpenChangeEmailDialog">
+                    E-Mail-Adresse ändern
+                </MudMenuItem>
+                <MudMenuItem Icon="@Icons.Material.Filled.LockReset" OnClick="@OpenChangePasswordDialog">
+                    Passwort ändern
+                </MudMenuItem>
                 <MudDivider />
                 <MudMenuItem Icon="@Icons.Material.Filled.Logout" OnClick="@LogoutAsync">
                     Abmelden
@@ -77,8 +83,13 @@
     </MudMainContent>
 </MudLayout>
 
+<ChangePasswordDialog @bind-Visible="_changePasswordDialogOpen" />
+<ChangeEmailDialog @bind-Visible="_changeEmailDialogOpen" CurrentEmail="@_userEmail" />
+
 @code {
     private bool _drawerOpen = true;
+    private bool _changePasswordDialogOpen;
+    private bool _changeEmailDialogOpen;
     private string _userName = "FamilyPlanner";
     private string _userEmail = string.Empty;
 
@@ -86,17 +97,41 @@
     {
         _themeService.OnThemeChanged += OnThemeChanged;
         _pushService.OnNotificationReceived += OnPushNotificationReceived;
+        _authService.OnAuthStateChanged += OnAuthStateChanged;
     }
 
     protected override async Task OnInitializedAsync()
+    {
+        await LoadUserInfoAsync();
+        var authState = await _authStateProvider.GetAuthenticationStateAsync();
+        if (authState.User.Identity?.IsAuthenticated == true)
+        {
+            await _pushService.StartAsync();
+        }
+    }
+
+    private async Task LoadUserInfoAsync()
     {
         var authState = await _authStateProvider.GetAuthenticationStateAsync();
         if (authState.User.Identity?.IsAuthenticated == true)
         {
             _userName = authState.User.FindFirst(System.Security.Claims.ClaimTypes.Name)?.Value ?? "FamilyPlanner";
             _userEmail = authState.User.FindFirst(System.Security.Claims.ClaimTypes.Email)?.Value ?? string.Empty;
-            await _pushService.StartAsync();
         }
+        else
+        {
+            _userName = "FamilyPlanner";
+            _userEmail = string.Empty;
+        }
+    }
+
+    private void OnAuthStateChanged()
+    {
+        InvokeAsync(async () =>
+        {
+            await LoadUserInfoAsync();
+            StateHasChanged();
+        });
     }
 
     private void OnPushNotificationReceived(FamilyPlanner.Shared.Hubs.PushNotificationDto notification)
@@ -116,6 +151,7 @@
     {
         _themeService.OnThemeChanged -= OnThemeChanged;
         _pushService.OnNotificationReceived -= OnPushNotificationReceived;
+        _authService.OnAuthStateChanged -= OnAuthStateChanged;
     }
 
     private void ToggleDrawer()
@@ -131,6 +167,16 @@
     private async Task LogoutAsync()
     {
         await _authService.LogoutAsync();
+    }
+
+    private void OpenChangePasswordDialog()
+    {
+        _changePasswordDialogOpen = true;
+    }
+
+    private void OpenChangeEmailDialog()
+    {
+        _changeEmailDialogOpen = true;
     }
 
     private string CurrentPageTitle
