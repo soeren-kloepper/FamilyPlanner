@@ -67,4 +67,10 @@ builder.Services.AddMudServices(config =>
     config.SnackbarConfiguration.VisibleStateDuration = 4000;
 });
 
-await builder.Build().RunAsync();
+WebAssemblyHost host = builder.Build();
+
+// Gespeichertes Theme vor dem ersten Rendern aus dem LocalStorage laden
+ThemeService themeService = host.Services.GetRequiredService<ThemeService>();
+await themeService.InitializeAsync();
+
+await host.RunAsync();
