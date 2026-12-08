@@ -1,7 +1,6 @@
 ﻿@inherits LayoutComponentBase
 @inject ThemeService _themeService
 @inject NavigationManager _navigationManager
-@inject ILocalStorageService _localStorage
 @inject PushNotificationClientService _pushService
 @inject ISnackbar _snackbar
 @inject AuthenticationStateProvider _authStateProvider
@@ -49,7 +48,7 @@
                     <MudText Typo="Typo.caption" Color="Color.Secondary">@_userEmail</MudText>
                 </div>
                 <MudDivider />
-                <MudMenuItem Icon="@(_themeService.IsDarkMode ? Icons.Material.Filled.LightMode : Icons.Material.Filled.DarkMode)" OnClick="@ToggleDarkMode">
+                <MudMenuItem Icon="@(_themeService.IsDarkMode ? Icons.Material.Filled.LightMode : Icons.Material.Filled.DarkMode)" OnClick="@ToggleDarkModeAsync">
                     @(_themeService.IsDarkMode ? "Heller Modus" : "Dunkler Modus")
                 </MudMenuItem>
                 <MudMenuItem Icon="@Icons.Material.Filled.People" Href="familie">
@@ -102,6 +101,9 @@
 
     protected override async Task OnInitializedAsync()
     {
+        await _themeService.InitializeAsync();
+        await LoadUserInfoAsync();
+        
         bool isAuthenticated = await LoadUserInfoAsync();
         if (isAuthenticated)
         {
@@ -163,9 +165,9 @@
         _drawerOpen = !_drawerOpen;
     }
 
-    private void ToggleDarkMode()
+    private async Task ToggleDarkModeAsync()
     {
-        _themeService.IsDarkMode = !_themeService.IsDarkMode;
+        await _themeService.ToggleDarkModeAsync();
     }
 
     private async Task LogoutAsync()
