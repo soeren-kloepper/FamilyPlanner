@@ -203,9 +203,12 @@ app.UseAuthentication();
 app.UseAuthorization();
 
 app.MapStaticAssets();
+// Blazor-WASM-Shell (prerender: false) anonym ausliefern, da JWT-Tokens im Browser-LocalStorage liegen.
+// Clientseitige Routen-Autorisierung erfolgt über AuthorizeRouteView, serverseitige Daten sind über API/Hubs geschützt.
 app.MapRazorComponents<App>()
     .AddInteractiveWebAssemblyRenderMode()
-    .AddAdditionalAssemblies(typeof(FamilyPlanner.Client._Imports).Assembly);
+    .AddAdditionalAssemblies(typeof(FamilyPlanner.Client._Imports).Assembly)
+    .AllowAnonymous();
 
 app.MapHub<NotificationHub>("/hubs/notifications");
 app.UseEndpointDefinitions();

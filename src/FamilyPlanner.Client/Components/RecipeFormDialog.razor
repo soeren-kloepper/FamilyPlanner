@@ -3,7 +3,7 @@
 @inject IUnitService _unitService
 @inject ISnackbar _snackbar
 
-<MudDialog Visible="@Visible" VisibleChanged="@VisibleChanged" Options="@_largeDialogOptions">
+<MudDialog Visible="@Visible" VisibleChanged="@OnVisibleChangedAsync" Options="@_largeDialogOptions">
     <TitleContent>
         <MudText Typo="Typo.h6">@(RecipeToEdit is not null ? "Rezept bearbeiten" : "Neues Rezept anlegen")</MudText>
     </TitleContent>
@@ -62,7 +62,7 @@
             {
                 <MudSelect T="Guid" Label="Rezeptlisten / Tags" MultiSelection="true"
                            SelectedValues="@_formSelectedListIds"
-                           SelectedValuesChanged="@((IReadOnlyCollection<Guid> vals) => { _formSelectedListIds = vals.ToHashSet(); })"
+                           SelectedValuesChanged="@((IReadOnlyCollection<Guid>? vals) => { _formSelectedListIds = vals?.ToHashSet() ?? []; })"
                            ToStringFunc="@(id => RecipeLists.FirstOrDefault(l => l.Id == id)?.Name ?? string.Empty)"
                            Variant="Variant.Outlined" Class="mb-3">
                     @foreach (var list in RecipeLists)
@@ -191,9 +191,17 @@
         </div>
     </DialogContent>
     <DialogActions>
-        <MudButton OnClick="@CloseAsync">Abbrechen</MudButton>
-        <MudButton Color="Color.Success" Variant="Variant.Filled" OnClick="@SaveAsync">
-            @(RecipeToEdit is not null ? "Änderungen speichern" : "Rezept speichern")
+        <MudButton OnClick="@CloseAsync" Disabled="@_isSaving">Abbrechen</MudButton>
+        <MudButton Color="Color.Success" Variant="Variant.Filled" OnClick="@SaveAsync" Disabled="@_isSaving">
+            @if (_isSaving)
+            {
+                <MudProgressCircular Size="Size.Small" Indeterminate="true" Class="mr-2" />
+                <span>Speichert...</span>
+            }
+            else
+            {
+                <span>@(RecipeToEdit is not null ? "Änderungen speichern" : "Rezept speichern")</span>
+            }
         </MudButton>
     </DialogActions>
 </MudDialog>
@@ -217,6 +225,7 @@
     private readonly DialogOptions _largeDialogOptions = new() { MaxWidth = MaxWidth.Medium, FullWidth = true };
 
     private bool _wasVisible = false;
+    private bool _isSaving = false;
     private string _formTitle = string.Empty;
     private string _formDescription = string.Empty;
     private RecipeCategory _formCategory = RecipeCategory.MainDish;
@@ -239,13 +248,14 @@
 
     protected override async Task OnParametersSetAsync()
     {
-        if (Visible && !_wasVisible)
+        bool becameVisible = Visible && !_wasVisible;
+        _wasVisible = Visible;
+
+        if (becameVisible)
         {
             InitializeForm();
             await Task.WhenAll(LoadAvailableRecipesAsync(), LoadUnitsAsync());
         }
-
-        _wasVisible = Visible;
     }
 
     private async Task LoadUnitsAsync()
@@ -343,16 +353,16 @@
             return;
         }
 
-        _formTitle = RecipeToEdit.Title;
-        _formDescription = RecipeToEdit.Description;
+        _formTitle = RecipeToEdit.Title ?? string.Empty;
+        _formDescription = RecipeToEdit.Description ?? string.Empty;
         _formCategory = RecipeToEdit.Category;
         _formServings = RecipeToEdit.Servings;
         _formPrepTime = RecipeToEdit.PreparationTimeMinutes;
         _formCookTime = RecipeToEdit.CookingTimeMinutes;
         _formImageUrl = RecipeToEdit.ImageUrl;
         _formSourceUrl = RecipeToEdit.SourceUrl ?? string.Empty;
-        _formTips = RecipeToEdit.Tips;
-        _formPersonalNotes = RecipeToEdit.PersonalNotes;
+        _formTips = RecipeToEdit.Tips ?? string.Empty;
+        _formPersonalNotes = RecipeToEdit.PersonalNotes ?? string.Empty;
         _formIsThermomix = RecipeToEdit.IsThermomix;
         _formSelectedListIds = RecipeToEdit.Lists?.Select(l => l.Id).ToHashSet() ?? [];
         _formSelectedLinkedRecipeIds = RecipeToEdit.LinkedRecipes?.Select(l => l.Id).ToHashSet() ?? [];
@@ -361,11 +371,11 @@
             .Select(i => new EditableIngredientModel
             {
                 Id = i.Id,
-                Name = i.Name,
+                Name = i.Name ?? string.Empty,
                 Quantity = i.Quantity,
-                Unit = i.Unit,
+                Unit = string.IsNullOrWhiteSpace(i.Unit) ? "Stk" : i.Unit,
                 IsOptional = i.IsOptional,
-                GroupName = i.GroupName
+                GroupName = i.GroupName ?? string.Empty
             })
             .ToList();
 
@@ -381,8 +391,8 @@
                 .Select(s => new EditableStepModel
                 {
                     Id = s.Id,
-                    GroupName = s.GroupName,
-                    Instruction = s.Instruction,
+                    GroupName = s.GroupName ?? string.Empty,
+                    Instruction = s.Instruction ?? string.Empty,
                     ThermomixSettings = s.ThermomixSettings ?? string.Empty
                 })
                 .ToList();
@@ -435,6 +445,11 @@
 
     private async Task SaveAsync()
     {
+        if (_isSaving)
+        {
+            return;
+        }
+
         if (string.IsNullOrWhiteSpace(_formTitle))
         {
             _snackbar.Add("Bitte geben Sie einen Rezepttitel an.", Severity.Warning);
@@ -449,7 +464,7 @@
                 i.Quantity > 0 ? i.Quantity : 1m,
                 string.IsNullOrWhiteSpace(i.Unit) ? "Stk" : i.Unit.Trim(),
                 i.IsOptional,
-                i.GroupName.Trim()))
+                (i.GroupName ?? string.Empty).Trim()))
             .ToList();
 
         List<RecipeStepDto> steps = [];
@@ -464,7 +479,7 @@
             steps.Add(new RecipeStepDto(
                 s.Id == Guid.Empty ? Guid.NewGuid() : s.Id,
                 stepNumber++,
-                s.GroupName.Trim(),
+                (s.GroupName ?? string.Empty).Trim(),
                 s.Instruction.Trim(),
                 string.IsNullOrWhiteSpace(s.ThermomixSettings) ? null : s.ThermomixSettings.Trim()));
         }
@@ -472,68 +487,104 @@
         string instructionsText = string.Join("\n\n", steps.Select(s => $"{s.StepNumber}. {s.Instruction}"));
         string? imageUrl = string.IsNullOrWhiteSpace(_formImageUrl) ? null : _formImageUrl.Trim();
         string? sourceUrl = string.IsNullOrWhiteSpace(_formSourceUrl) ? null : _formSourceUrl.Trim();
+        string description = (_formDescription ?? string.Empty).Trim();
+        string tips = (_formTips ?? string.Empty).Trim();
+        string personalNotes = (_formPersonalNotes ?? string.Empty).Trim();
         List<Guid> listIds = _formSelectedListIds.ToList();
         List<Guid> linkedRecipeIds = _formSelectedLinkedRecipeIds.ToList();
 
-        if (RecipeToEdit is not null)
+        _isSaving = true;
+        try
         {
-            UpdateRecipeDto updateDto = new(
-                _formTitle.Trim(),
-                _formDescription.Trim(),
-                _formCategory,
-                _formServings,
-                _formPrepTime,
-                _formCookTime,
-                instructionsText,
-                imageUrl,
-                sourceUrl,
-                ingredients,
-                steps,
-                listIds,
-                _formTips.Trim(),
-                _formPersonalNotes.Trim(),
-                _formIsThermomix,
-                linkedRecipeIds
-            );
+            if (RecipeToEdit is not null)
+            {
+                UpdateRecipeDto updateDto = new(
+                    _formTitle.Trim(),
+                    description,
+                    _formCategory,
+                    _formServings,
+                    _formPrepTime,
+                    _formCookTime,
+                    instructionsText,
+                    imageUrl,
+                    sourceUrl,
+                    ingredients,
+                    steps,
+                    listIds,
+                    tips,
+                    personalNotes,
+                    _formIsThermomix,
+                    linkedRecipeIds
+                );
 
-            await _recipeService.UpdateAsync(RecipeToEdit.Id, updateDto);
-            _snackbar.Add("Rezept aktualisiert!", Severity.Success);
+                RecipeDto? updated = await _recipeService.UpdateAsync(RecipeToEdit.Id, updateDto);
+                if (updated is null)
+                {
+                    _snackbar.Add("Das Rezept wurde nicht gefunden und konnte nicht aktualisiert werden.", Severity.Error);
+                    return;
+                }
+
+                _snackbar.Add("Rezept aktualisiert!", Severity.Success);
+            }
+            else
+            {
+                CreateRecipeDto createDto = new(
+                    _formTitle.Trim(),
+                    description,
+                    _formCategory,
+                    _formServings,
+                    _formPrepTime,
+                    _formCookTime,
+                    instructionsText,
+                    imageUrl,
+                    sourceUrl,
+                    RecipeSourceType.Manual,
+                    ingredients,
+                    steps,
+                    listIds,
+                    tips,
+                    personalNotes,
+                    _formIsThermomix,
+                    linkedRecipeIds
+                );
+
+                await _recipeService.CreateAsync(createDto);
+                _snackbar.Add("Rezept erfolgreich angelegt!", Severity.Success);
+            }
+
+            await VisibleChanged.InvokeAsync(false);
+            if (OnSaved.HasDelegate)
+            {
+                await OnSaved.InvokeAsync();
+            }
         }
-        else
+        catch (Exception ex)
         {
-            CreateRecipeDto createDto = new(
-                _formTitle.Trim(),
-                _formDescription.Trim(),
-                _formCategory,
-                _formServings,
-                _formPrepTime,
-                _formCookTime,
-                instructionsText,
-                imageUrl,
-                sourceUrl,
-                RecipeSourceType.Manual,
-                ingredients,
-                steps,
-                listIds,
-                _formTips.Trim(),
-                _formPersonalNotes.Trim(),
-                _formIsThermomix,
-                linkedRecipeIds
-            );
-
-            await _recipeService.CreateAsync(createDto);
-            _snackbar.Add("Rezept erfolgreich angelegt!", Severity.Success);
+            _snackbar.Add($"Fehler beim Speichern des Rezepts: {ex.Message}", Severity.Error);
         }
-
-        await CloseAsync();
-        if (OnSaved.HasDelegate)
+        finally
         {
-            await OnSaved.InvokeAsync();
+            _isSaving = false;
         }
+    }
+
+    private async Task OnVisibleChangedAsync(bool visible)
+    {
+        if (!visible && _isSaving)
+        {
+            return;
+        }
+
+        await VisibleChanged.InvokeAsync(visible);
     }
 
     private async Task CloseAsync()
     {
+        if (_isSaving)
+        {
+            return;
+        }
+
         await VisibleChanged.InvokeAsync(false);
     }
 

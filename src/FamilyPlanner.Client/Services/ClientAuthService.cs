@@ -2,6 +2,7 @@ using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using Blazored.LocalStorage;
 using FamilyPlanner.Application.DTOs;
+using FamilyPlanner.Shared.Helpers;
 using Microsoft.AspNetCore.Components;
 
 namespace FamilyPlanner.Client.Services;
@@ -111,14 +112,32 @@ public sealed class ClientAuthService
             return accessToken;
         }
 
-        return await ForceRefreshAsync();
+        return await RefreshTokenInternalAsync(forceRefresh: false);
     }
 
-    public async Task<string?> ForceRefreshAsync()
+    public Task<string?> ForceRefreshAsync()
+    {
+        return RefreshTokenInternalAsync(forceRefresh: true);
+    }
+
+    private async Task<string?> RefreshTokenInternalAsync(bool forceRefresh)
     {
         await _refreshLock.WaitAsync();
         try
         {
+            // Bei parallelen Aufrufen (z. B. beim Seiten-Neuladen) bereits erneuertes Token direkt weiterverwenden
+            if (!forceRefresh)
+            {
+                string? currentAccessToken = await _localStorage.GetItemAsStringAsync(AccessTokenKey);
+                DateTime? currentAccessExpiresAt = await _localStorage.GetItemAsync<DateTime?>(AccessExpiresKey);
+                if (!string.IsNullOrWhiteSpace(currentAccessToken) &&
+                    currentAccessExpiresAt.HasValue &&
+                    currentAccessExpiresAt.Value > DateTime.UtcNow.AddMinutes(1))
+                {
+                    return currentAccessToken;
+                }
+            }
+
             string? refreshToken = await _localStorage.GetItemAsStringAsync(RefreshTokenKey);
             DateTime? refreshExpiresAt = await _localStorage.GetItemAsync<DateTime?>(RefreshExpiresKey);
 
@@ -174,7 +193,7 @@ public sealed class ClientAuthService
             // Ignorieren, lokale Tokens werden in jedem Fall gelöscht
         }
 
-        await HandleSessionExpiredAsync();
+        await HandleSessionExpiredAsync(preserveReturnUrl: false);
     }
 
     public async Task<(bool Success, string? Error)> ChangePasswordAsync(string currentPassword, string newPassword)
@@ -232,15 +251,17 @@ public sealed class ClientAuthService
         return (true, null);
     }
 
-    public async Task HandleSessionExpiredAsync()
+    public async Task HandleSessionExpiredAsync(bool preserveReturnUrl = true)
     {
         await ClearTokensInternalAsync();
         OnAuthStateChanged?.Invoke();
 
-        string currentUri = _navigationManager.ToBaseRelativePath(_navigationManager.Uri).ToLowerInvariant();
-        if (!currentUri.StartsWith("anmelden") && !currentUri.StartsWith("einladung"))
+        string currentRelativeUri = _navigationManager.ToBaseRelativePath(_navigationManager.Uri);
+        if (!ReturnUrlHelper.IsLoginRoute(currentRelativeUri) &&
+            !ReturnUrlHelper.IsInvitationRoute(currentRelativeUri))
         {
-            _navigationManager.NavigateTo("/anmelden", forceLoad: false);
+            string targetUrl = ReturnUrlHelper.BuildLoginUrl(currentRelativeUri, preserveReturnUrl);
+            _navigationManager.NavigateTo(targetUrl, forceLoad: false);
         }
     }
 

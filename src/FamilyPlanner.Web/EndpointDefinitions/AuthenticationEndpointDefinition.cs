@@ -3,6 +3,7 @@ using FamilyPlanner.Application.DTOs;
 using FamilyPlanner.Application.Services;
 using FamilyPlanner.Domain.Entities;
 using FamilyPlanner.Infrastructure.Persistence;
+using FamilyPlanner.Shared.Helpers;
 using FamilyPlanner.Web.Services;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.EntityFrameworkCore;
@@ -352,7 +353,7 @@ public sealed class AuthenticationEndpointDefinition : IEndpointDefinition
         string? userId = principal?.FindFirstValue(ClaimTypes.NameIdentifier);
         if (string.IsNullOrWhiteSpace(userId))
         {
-            return Results.Redirect("/anmelden");
+            return Results.Redirect(ReturnUrlHelper.BuildLoginUrl("/kalender"));
         }
 
         AuthenticationProperties props = new()

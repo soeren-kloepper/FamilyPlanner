@@ -882,7 +882,8 @@ else
         string? token = await _authService.GetValidAccessTokenAsync();
         if (string.IsNullOrWhiteSpace(token))
         {
-            _navigationManager.NavigateTo("/anmelden");
+            string currentRelativePath = _navigationManager.ToBaseRelativePath(_navigationManager.Uri);
+            _navigationManager.NavigateTo(ReturnUrlHelper.BuildLoginUrl(currentRelativePath));
             return;
         }
 
