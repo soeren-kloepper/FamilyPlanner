@@ -115,16 +115,19 @@ public sealed class RecipeService : IRecipeService
             ? await _imageStorage.EnsureLocalImageAsync(dto.ImageUrl, cancellationToken)
             : dto.ImageUrl;
 
+        List<RecipeIngredientDto> ingredientDtos = dto.Ingredients ?? [];
+        Dictionary<string, string> resolvedUnits = await ResolveCanonicalUnitsAsync(ingredientDtos, cancellationToken);
+
         Recipe recipe = new()
         {
             FamilyGroupId = groupId,
             Title = dto.Title.Trim(),
-            Description = dto.Description.Trim(),
+            Description = dto.Description?.Trim() ?? string.Empty,
             Category = dto.Category,
             Servings = dto.Servings > 0 ? dto.Servings : 4,
             PreparationTimeMinutes = dto.PreparationTimeMinutes,
             CookingTimeMinutes = dto.CookingTimeMinutes,
-            Instructions = dto.Instructions.Trim(),
+            Instructions = dto.Instructions?.Trim() ?? string.Empty,
             Tips = dto.Tips?.Trim() ?? string.Empty,
             PersonalNotes = dto.PersonalNotes?.Trim() ?? string.Empty,
             IsThermomix = dto.IsThermomix,
@@ -136,9 +139,10 @@ public sealed class RecipeService : IRecipeService
         };
 
         int ingOrder = 0;
-        foreach (var ing in dto.Ingredients)
+        foreach (var ing in ingredientDtos)
         {
-            string unitName = await ResolveCanonicalUnitAsync(ing.Unit, cancellationToken);
+            string unitKey = NormalizeUnitKey(ing.Unit);
+            string unitName = resolvedUnits.GetValueOrDefault(unitKey, unitKey);
             recipe.Ingredients.Add(new RecipeIngredient
             {
                 Name = ing.Name.Trim(),
@@ -231,17 +235,21 @@ public sealed class RecipeService : IRecipeService
             return null;
         }
 
+        // 1. Einheiten vor dem Ändern der getrackten Entität auflösen, da EnsureUnitAsync intern SaveChangesAsync aufrufen kann
+        List<RecipeIngredientDto> ingredientDtos = dto.Ingredients ?? [];
+        Dictionary<string, string> resolvedUnits = await ResolveCanonicalUnitsAsync(ingredientDtos, cancellationToken);
+
         string? storedImageUrl = _imageStorage is not null
             ? await _imageStorage.EnsureLocalImageAsync(dto.ImageUrl, cancellationToken)
             : dto.ImageUrl;
 
         recipe.Title = dto.Title.Trim();
-        recipe.Description = dto.Description.Trim();
+        recipe.Description = dto.Description?.Trim() ?? string.Empty;
         recipe.Category = dto.Category;
         recipe.Servings = dto.Servings > 0 ? dto.Servings : 4;
         recipe.PreparationTimeMinutes = dto.PreparationTimeMinutes;
         recipe.CookingTimeMinutes = dto.CookingTimeMinutes;
-        recipe.Instructions = dto.Instructions.Trim();
+        recipe.Instructions = dto.Instructions?.Trim() ?? string.Empty;
         recipe.Tips = dto.Tips?.Trim() ?? string.Empty;
         recipe.PersonalNotes = dto.PersonalNotes?.Trim() ?? string.Empty;
         recipe.IsThermomix = dto.IsThermomix;
@@ -249,105 +257,30 @@ public sealed class RecipeService : IRecipeService
         recipe.SourceUrl = dto.SourceUrl;
         recipe.UpdatedAt = DateTime.UtcNow;
 
-        // Zutaten aktualisieren: Alte entfernen und neue hinzufügen
-        recipe.Ingredients.Clear();
-        int ingOrder = 0;
-        foreach (var ing in dto.Ingredients)
-        {
-            string unitName = await ResolveCanonicalUnitAsync(ing.Unit, cancellationToken);
-            recipe.Ingredients.Add(new RecipeIngredient
-            {
-                RecipeId = recipe.Id,
-                Name = ing.Name.Trim(),
-                Quantity = ing.Quantity,
-                Unit = unitName,
-                IsOptional = ing.IsOptional,
-                GroupName = ing.GroupName?.Trim() ?? string.Empty,
-                SortOrder = ingOrder++
-            });
-        }
+        // 2. Zutaten über DbSet ersetzen, damit neue Entitäten mit clientseitiger Guid als Added getrackt werden
+        ReplaceIngredients(recipe, ingredientDtos, resolvedUnits);
 
+        // 3. Zubereitungsschritte über DbSet ersetzen
         if (dto.Steps is not null)
         {
-            recipe.Steps.Clear();
-            int stepNumber = 1;
-            foreach (var step in dto.Steps)
-            {
-                if (string.IsNullOrWhiteSpace(step.Instruction))
-                {
-                    continue;
-                }
-
-                recipe.Steps.Add(new RecipeStep
-                {
-                    RecipeId = recipe.Id,
-                    StepNumber = step.StepNumber > 0 ? step.StepNumber : stepNumber,
-                    GroupName = step.GroupName?.Trim() ?? string.Empty,
-                    Instruction = step.Instruction.Trim(),
-                    ThermomixSettings = string.IsNullOrWhiteSpace(step.ThermomixSettings) ? null : step.ThermomixSettings.Trim()
-                });
-                stepNumber++;
-            }
-
-            if (string.IsNullOrWhiteSpace(recipe.Instructions) && recipe.Steps.Count > 0)
-            {
-                recipe.Instructions = string.Join("\n\n", recipe.Steps.Select(s => $"{s.StepNumber}. {s.Instruction}"));
-            }
+            ReplaceSteps(recipe, dto.Steps);
         }
 
+        // 4. Rezeptlisten-Zuordnungen abgleichen
         if (dto.RecipeListIds is not null)
         {
-            recipe.ListEntries.Clear();
-            List<Guid> validListIds = await _db.RecipeLists
-                .Where(l => l.FamilyGroupId == groupId && dto.RecipeListIds.Contains(l.Id))
-                .Select(l => l.Id)
-                .ToListAsync(cancellationToken);
-
-            foreach (Guid listId in validListIds.Distinct())
-            {
-                recipe.ListEntries.Add(new RecipeListEntry
-                {
-                    RecipeId = recipe.Id,
-                    RecipeListId = listId
-                });
-            }
+            await SyncRecipeListsAsync(recipe, groupId, dto.RecipeListIds, cancellationToken);
         }
 
+        // 5. Verknüpfte Teilrezepte abgleichen
         if (dto.LinkedRecipeIds is not null)
         {
-            recipe.LinkedSubRecipes.Clear();
-            List<Guid> requestedIds = dto.LinkedRecipeIds
-                .Where(childId => childId != recipe.Id)
-                .Distinct()
-                .ToList();
-
-            if (requestedIds.Count > 0)
-            {
-                List<Guid> validChildIds = await _db.Recipes
-                    .Where(r => r.FamilyGroupId == groupId && requestedIds.Contains(r.Id))
-                    .Select(r => r.Id)
-                    .ToListAsync(cancellationToken);
-
-                // Direkte Rückverknüpfungen verhindern (Zyklusschutz)
-                List<Guid> reverseLinkedIds = await _db.RecipeLinks
-                    .Where(rl => rl.ChildRecipeId == recipe.Id && validChildIds.Contains(rl.ParentRecipeId))
-                    .Select(rl => rl.ParentRecipeId)
-                    .ToListAsync(cancellationToken);
-
-                int linkOrder = 0;
-                foreach (Guid childId in requestedIds.Where(cid => validChildIds.Contains(cid) && !reverseLinkedIds.Contains(cid)))
-                {
-                    recipe.LinkedSubRecipes.Add(new RecipeLink
-                    {
-                        ParentRecipeId = recipe.Id,
-                        ChildRecipeId = childId,
-                        SortOrder = linkOrder++
-                    });
-                }
-            }
+            await SyncLinkedRecipesAsync(recipe, groupId, dto.LinkedRecipeIds, cancellationToken);
         }
 
         await _db.SaveChangesAsync(cancellationToken);
+
+        _logger.LogInformation("Rezept '{Title}' (ID {Id}) erfolgreich aktualisiert.", recipe.Title, recipe.Id);
 
         return await GetByIdAsync(recipe.Id, cancellationToken);
     }
@@ -716,9 +649,220 @@ public sealed class RecipeService : IRecipeService
         );
     }
 
+    private void ReplaceIngredients(
+        Recipe recipe,
+        List<RecipeIngredientDto> ingredients,
+        Dictionary<string, string> resolvedUnits)
+    {
+        if (recipe.Ingredients.Count > 0)
+        {
+            List<RecipeIngredient> existingIngredients = [.. recipe.Ingredients];
+            _db.RecipeIngredients.RemoveRange(existingIngredients);
+            recipe.Ingredients.Clear();
+        }
+
+        int ingOrder = 0;
+        foreach (var ing in ingredients)
+        {
+            string unitKey = NormalizeUnitKey(ing.Unit);
+            string unitName = resolvedUnits.GetValueOrDefault(unitKey, unitKey);
+            _db.RecipeIngredients.Add(new RecipeIngredient
+            {
+                RecipeId = recipe.Id,
+                Name = ing.Name.Trim(),
+                Quantity = ing.Quantity,
+                Unit = unitName,
+                IsOptional = ing.IsOptional,
+                GroupName = ing.GroupName?.Trim() ?? string.Empty,
+                SortOrder = ingOrder++
+            });
+        }
+    }
+
+    private void ReplaceSteps(Recipe recipe, List<RecipeStepDto> steps)
+    {
+        if (recipe.Steps.Count > 0)
+        {
+            List<RecipeStep> existingSteps = [.. recipe.Steps];
+            _db.RecipeSteps.RemoveRange(existingSteps);
+            recipe.Steps.Clear();
+        }
+
+        List<RecipeStep> addedSteps = [];
+        int stepNumber = 1;
+        foreach (var step in steps)
+        {
+            if (string.IsNullOrWhiteSpace(step.Instruction))
+            {
+                continue;
+            }
+
+            RecipeStep newStep = new()
+            {
+                RecipeId = recipe.Id,
+                StepNumber = step.StepNumber > 0 ? step.StepNumber : stepNumber,
+                GroupName = step.GroupName?.Trim() ?? string.Empty,
+                Instruction = step.Instruction.Trim(),
+                ThermomixSettings = string.IsNullOrWhiteSpace(step.ThermomixSettings) ? null : step.ThermomixSettings.Trim()
+            };
+
+            _db.RecipeSteps.Add(newStep);
+            addedSteps.Add(newStep);
+            stepNumber++;
+        }
+
+        if (string.IsNullOrWhiteSpace(recipe.Instructions) && addedSteps.Count > 0)
+        {
+            recipe.Instructions = string.Join("\n\n", addedSteps.Select(s => $"{s.StepNumber}. {s.Instruction}"));
+        }
+    }
+
+    private async Task SyncRecipeListsAsync(
+        Recipe recipe,
+        Guid groupId,
+        List<Guid> requestedListIds,
+        CancellationToken cancellationToken)
+    {
+        HashSet<Guid> validListIds = [];
+        if (requestedListIds.Count > 0)
+        {
+            List<Guid> foundIds = await _db.RecipeLists
+                .Where(l => l.FamilyGroupId == groupId && requestedListIds.Contains(l.Id))
+                .Select(l => l.Id)
+                .ToListAsync(cancellationToken);
+
+            validListIds = foundIds.ToHashSet();
+        }
+
+        List<RecipeListEntry> entriesToRemove = recipe.ListEntries
+            .Where(e => !validListIds.Contains(e.RecipeListId))
+            .ToList();
+
+        if (entriesToRemove.Count > 0)
+        {
+            _db.RecipeListEntries.RemoveRange(entriesToRemove);
+            foreach (var entry in entriesToRemove)
+            {
+                recipe.ListEntries.Remove(entry);
+            }
+        }
+
+        HashSet<Guid> existingListIds = recipe.ListEntries
+            .Select(e => e.RecipeListId)
+            .ToHashSet();
+
+        foreach (Guid listId in validListIds)
+        {
+            if (!existingListIds.Contains(listId))
+            {
+                _db.RecipeListEntries.Add(new RecipeListEntry
+                {
+                    RecipeId = recipe.Id,
+                    RecipeListId = listId
+                });
+            }
+        }
+    }
+
+    private async Task SyncLinkedRecipesAsync(
+        Recipe recipe,
+        Guid groupId,
+        List<Guid> requestedLinkedIds,
+        CancellationToken cancellationToken)
+    {
+        List<Guid> requestedIds = requestedLinkedIds
+            .Where(childId => childId != recipe.Id)
+            .Distinct()
+            .ToList();
+
+        List<Guid> finalChildIds = [];
+        if (requestedIds.Count > 0)
+        {
+            List<Guid> validChildIds = await _db.Recipes
+                .Where(r => r.FamilyGroupId == groupId && requestedIds.Contains(r.Id))
+                .Select(r => r.Id)
+                .ToListAsync(cancellationToken);
+
+            // Direkte Rückverknüpfungen verhindern (Zyklusschutz)
+            List<Guid> reverseLinkedIds = await _db.RecipeLinks
+                .Where(rl => rl.ChildRecipeId == recipe.Id && validChildIds.Contains(rl.ParentRecipeId))
+                .Select(rl => rl.ParentRecipeId)
+                .ToListAsync(cancellationToken);
+
+            finalChildIds = requestedIds
+                .Where(cid => validChildIds.Contains(cid) && !reverseLinkedIds.Contains(cid))
+                .ToList();
+        }
+
+        HashSet<Guid> finalChildIdSet = finalChildIds.ToHashSet();
+        List<RecipeLink> linksToRemove = recipe.LinkedSubRecipes
+            .Where(rl => !finalChildIdSet.Contains(rl.ChildRecipeId))
+            .ToList();
+
+        if (linksToRemove.Count > 0)
+        {
+            _db.RecipeLinks.RemoveRange(linksToRemove);
+            foreach (var link in linksToRemove)
+            {
+                recipe.LinkedSubRecipes.Remove(link);
+            }
+        }
+
+        Dictionary<Guid, RecipeLink> existingLinksByChildId = recipe.LinkedSubRecipes
+            .ToDictionary(rl => rl.ChildRecipeId);
+
+        int linkOrder = 0;
+        foreach (Guid childId in finalChildIds)
+        {
+            if (existingLinksByChildId.TryGetValue(childId, out RecipeLink? existingLink))
+            {
+                if (existingLink.SortOrder != linkOrder)
+                {
+                    existingLink.SortOrder = linkOrder;
+                    existingLink.UpdatedAt = DateTime.UtcNow;
+                }
+            }
+            else
+            {
+                _db.RecipeLinks.Add(new RecipeLink
+                {
+                    ParentRecipeId = recipe.Id,
+                    ChildRecipeId = childId,
+                    SortOrder = linkOrder
+                });
+            }
+
+            linkOrder++;
+        }
+    }
+
+    private async Task<Dictionary<string, string>> ResolveCanonicalUnitsAsync(
+        IEnumerable<RecipeIngredientDto> ingredients,
+        CancellationToken cancellationToken)
+    {
+        Dictionary<string, string> resolved = new(StringComparer.OrdinalIgnoreCase);
+        foreach (var ing in ingredients)
+        {
+            string key = NormalizeUnitKey(ing.Unit);
+            if (resolved.ContainsKey(key))
+            {
+                continue;
+            }
+
+            resolved[key] = await ResolveCanonicalUnitAsync(key, cancellationToken);
+        }
+
+        return resolved;
+    }
+
+    private static string NormalizeUnitKey(string? rawUnit)
+    {
+        return string.IsNullOrWhiteSpace(rawUnit) ? "Stk" : rawUnit.Trim();
+    }
+
     private async Task<string> ResolveCanonicalUnitAsync(string rawUnit, CancellationToken cancellationToken)
     {
-        string trimmed = string.IsNullOrWhiteSpace(rawUnit) ? "Stk" : rawUnit.Trim();
+        string trimmed = NormalizeUnitKey(rawUnit);
         if (_unitService is null)
         {
             return trimmed;
