@@ -1,7 +1,6 @@
 ﻿@inherits LayoutComponentBase
 @inject ThemeService _themeService
 @inject NavigationManager _navigationManager
-@inject ILocalStorageService _localStorage
 @inject PushNotificationClientService _pushService
 @inject ISnackbar _snackbar
 @inject AuthenticationStateProvider _authStateProvider
@@ -49,7 +48,7 @@
                     <MudText Typo="Typo.caption" Color="Color.Secondary">@_userEmail</MudText>
                 </div>
                 <MudDivider />
-                <MudMenuItem Icon="@(_themeService.IsDarkMode ? Icons.Material.Filled.LightMode : Icons.Material.Filled.DarkMode)" OnClick="@ToggleDarkMode">
+                <MudMenuItem Icon="@(_themeService.IsDarkMode ? Icons.Material.Filled.LightMode : Icons.Material.Filled.DarkMode)" OnClick="@ToggleDarkModeAsync">
                     @(_themeService.IsDarkMode ? "Heller Modus" : "Dunkler Modus")
                 </MudMenuItem>
                 <MudMenuItem Icon="@Icons.Material.Filled.People" Href="familie">
@@ -102,34 +101,41 @@
 
     protected override async Task OnInitializedAsync()
     {
+        await _themeService.InitializeAsync();
         await LoadUserInfoAsync();
-        var authState = await _authStateProvider.GetAuthenticationStateAsync();
-        if (authState.User.Identity?.IsAuthenticated == true)
+        
+        bool isAuthenticated = await LoadUserInfoAsync();
+        if (isAuthenticated)
         {
             await _pushService.StartAsync();
         }
     }
 
-    private async Task LoadUserInfoAsync()
+    private async Task<bool> LoadUserInfoAsync()
     {
         var authState = await _authStateProvider.GetAuthenticationStateAsync();
         if (authState.User.Identity?.IsAuthenticated == true)
         {
             _userName = authState.User.FindFirst(System.Security.Claims.ClaimTypes.Name)?.Value ?? "FamilyPlanner";
             _userEmail = authState.User.FindFirst(System.Security.Claims.ClaimTypes.Email)?.Value ?? string.Empty;
+            return true;
         }
-        else
-        {
-            _userName = "FamilyPlanner";
-            _userEmail = string.Empty;
-        }
+
+        _userName = "FamilyPlanner";
+        _userEmail = string.Empty;
+        return false;
     }
 
     private void OnAuthStateChanged()
     {
         InvokeAsync(async () =>
         {
-            await LoadUserInfoAsync();
+            bool isAuthenticated = await LoadUserInfoAsync();
+            if (isAuthenticated)
+            {
+                await _pushService.StartAsync();
+            }
+
             StateHasChanged();
         });
     }
@@ -159,9 +165,9 @@
         _drawerOpen = !_drawerOpen;
     }
 
-    private void ToggleDarkMode()
+    private async Task ToggleDarkModeAsync()
     {
-        _themeService.IsDarkMode = !_themeService.IsDarkMode;
+        await _themeService.ToggleDarkModeAsync();
     }
 
     private async Task LogoutAsync()
@@ -183,16 +189,22 @@
     {
         get
         {
-            var uri = _navigationManager.ToBaseRelativePath(_navigationManager.Uri).ToLowerInvariant();
+            string relativePath = _navigationManager.ToBaseRelativePath(_navigationManager.Uri);
+            int separatorIndex = relativePath.IndexOfAny(['?', '#']);
+            string uri = (separatorIndex >= 0 ? relativePath[..separatorIndex] : relativePath)
+                .Trim('/')
+                .ToLowerInvariant();
             if (string.IsNullOrWhiteSpace(uri)) return "Dashboard";
             if (uri.StartsWith("kalender")) return "Terminkalender";
             if (uri.StartsWith("einkaufsliste")) return "Einkaufsliste";
             if (uri.StartsWith("rezepte")) return "Rezepte";
+            if (uri.StartsWith("rezeptlisten")) return "Rezeptlisten";
             if (uri.StartsWith("vorrat")) return "Vorratskammer";
             if (uri.StartsWith("essensplanung")) return "Essensplanung";
             if (uri.StartsWith("stundenplan")) return "Stundenplan";
             if (uri.StartsWith("familie")) return "Familie & Profile";
             if (uri.StartsWith("anmelden")) return "Anmeldung";
+            if (uri.StartsWith("einladung")) return "Einladung";
             return "FamilyPlanner";
         }
     }

@@ -1,6 +1,11 @@
 ﻿<Router AppAssembly="typeof(Routes).Assembly" NotFoundPage="typeof(Pages.NotFound)">
     <Found Context="routeData">
         <AuthorizeRouteView RouteData="routeData" DefaultLayout="typeof(Layout.MainLayout)">
+            <Authorizing>
+                <div class="d-flex justify-center align-center" style="min-height: 50vh;">
+                    <MudProgressCircular Color="Color.Success" Indeterminate="true" />
+                </div>
+            </Authorizing>
             <NotAuthorized>
                 <FamilyPlanner.Client.Pages.Login />
             </NotAuthorized>

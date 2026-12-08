@@ -23,6 +23,7 @@
     <ProjectReference Include="..\..\src\FamilyPlanner.Domain\FamilyPlanner.Domain.csproj" />
     <ProjectReference Include="..\..\src\FamilyPlanner.Application\FamilyPlanner.Application.csproj" />
     <ProjectReference Include="..\..\src\FamilyPlanner.Infrastructure\FamilyPlanner.Infrastructure.csproj" />
+    <ProjectReference Include="..\..\src\FamilyPlanner.Client\FamilyPlanner.Client.csproj" />
   </ItemGroup>
 
 </Project>

@@ -1,32 +1,36 @@
+using Blazored.LocalStorage;
+using Microsoft.Extensions.Logging;
 using MudBlazor;
 using MudBlazor.Utilities;
 
 namespace FamilyPlanner.Web.Services;
 
+/// <summary>
+/// Verwaltet das App-Theme sowie die Persistierung der Dark-/Light-Mode-Auswahl im LocalStorage.
+/// </summary>
 public sealed class ThemeService
 {
+    public const string DarkModeStorageKey = "fp_dark_mode";
+
     private readonly AppColors _colors;
+    private readonly ILocalStorageService _localStorage;
+    private readonly ILogger<ThemeService>? _logger;
+    private bool _isInitialized;
 
     public event Action? OnThemeChanged;
 
-    public bool IsDarkMode
-    {
-        get => _colors.IsDarkMode;
-        set
-        {
-            if (_colors.IsDarkMode != value)
-            {
-                _colors.IsDarkMode = value;
-                OnThemeChanged?.Invoke();
-            }
-        }
-    }
+    public bool IsDarkMode => _colors.IsDarkMode;
 
     public MudTheme Theme { get; }
 
-    public ThemeService(AppColors colors)
+    public ThemeService(
+        AppColors colors,
+        ILocalStorageService localStorage,
+        ILogger<ThemeService>? logger = null)
     {
         _colors = colors;
+        _localStorage = localStorage;
+        _logger = logger;
 
         Theme = new MudTheme
         {
@@ -111,5 +115,78 @@ public sealed class ThemeService
                 }
             }
         };
+    }
+
+    /// <summary>
+    /// Lädt die gespeicherte Dark-/Light-Mode-Einstellung einmalig aus dem LocalStorage.
+    /// </summary>
+    public async Task InitializeAsync()
+    {
+        if (_isInitialized)
+        {
+            return;
+        }
+
+        try
+        {
+            bool? storedDarkMode = await _localStorage.GetItemAsync<bool?>(DarkModeStorageKey);
+            _isInitialized = true;
+
+            if (!storedDarkMode.HasValue)
+            {
+                _logger?.LogDebug("Keine gespeicherte Theme-Einstellung im LocalStorage vorhanden. Standardmodus bleibt aktiv.");
+                return;
+            }
+
+            if (_colors.IsDarkMode != storedDarkMode.Value)
+            {
+                _colors.IsDarkMode = storedDarkMode.Value;
+                OnThemeChanged?.Invoke();
+            }
+
+            _logger?.LogDebug("Theme-Einstellung aus dem LocalStorage geladen: DarkMode={isDarkMode}.", _colors.IsDarkMode);
+        }
+        catch (Exception ex)
+        {
+            _logger?.LogWarning(ex, "Theme-Einstellung konnte nicht aus dem LocalStorage gelesen werden.");
+        }
+    }
+
+    /// <summary>
+    /// Setzt den gewünschten Darstellungsmodus und speichert die Einstellung dauerhaft im LocalStorage.
+    /// </summary>
+    public async Task SetDarkModeAsync(bool isDarkMode)
+    {
+        bool hasChanged = _colors.IsDarkMode != isDarkMode;
+        _colors.IsDarkMode = isDarkMode;
+        _isInitialized = true;
+
+        await SaveDarkModeAsync(isDarkMode);
+
+        if (hasChanged)
+        {
+            OnThemeChanged?.Invoke();
+        }
+    }
+
+    /// <summary>
+    /// Wechselt zwischen Dark Mode und Light Mode und speichert die neue Einstellung im LocalStorage.
+    /// </summary>
+    public Task ToggleDarkModeAsync()
+    {
+        return SetDarkModeAsync(!_colors.IsDarkMode);
+    }
+
+    private async Task SaveDarkModeAsync(bool isDarkMode)
+    {
+        try
+        {
+            await _localStorage.SetItemAsync(DarkModeStorageKey, isDarkMode);
+            _logger?.LogDebug("Theme-Einstellung im LocalStorage gespeichert: DarkMode={isDarkMode}.", isDarkMode);
+        }
+        catch (Exception ex)
+        {
+            _logger?.LogWarning(ex, "Theme-Einstellung konnte nicht im LocalStorage gespeichert werden.");
+        }
     }
 }
